@@ -5,6 +5,7 @@ function getStream(deviceId?: string) {
     audio: false,
     video: {
       deviceId: deviceId ? { exact: deviceId } : undefined,
+      facingMode: deviceId ? undefined : 'user', // phones: the selfie camera
       width: { ideal: 1920 },
       height: { ideal: 1080 },
       frameRate: { ideal: 60 },

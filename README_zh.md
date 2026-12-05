@@ -1,0 +1,86 @@
+<p align="right"><a href="README.md">English</a> · <b>中文</b></p>
+
+# Gesture Lab · 手中的光
+
+**只用双手，玩水、萤火虫、会生长的花园、水中墨和化沙。** 实时手部与人体追踪 + GPU 物理模拟，全部在浏览器里运行，摄像头画面不会上传到任何地方。
+
+<p>
+  <a href="https://0xrichardlu.github.io/gesture-lab/"><img alt="在线体验" src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-%E6%89%93%E5%BC%80%E6%B5%8F%E8%A7%88%E5%99%A8-e9d9a8?style=flat-square"></a>
+  <img alt="MIT" src="https://img.shields.io/badge/license-MIT-b9d99a?style=flat-square">
+  <a href="https://github.com/0xrichardlu/gesture-lab/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/0xrichardlu/gesture-lab?style=flat-square&color=ffb2a8"></a>
+</p>
+
+[![Gesture Lab](public/social.jpg)](https://0xrichardlu.github.io/gesture-lab/)
+
+### ▶ [5 秒上手](https://0xrichardlu.github.io/gesture-lab/)
+打开链接，点 **Start camera**，举起手就行。没有摄像头？点 **Use your mouse**，用鼠标（手机上用手指）代替手，对着一个画出来的“替身”玩。点 **Rec** 录一段 6 秒短视频（MP4，可选全幅 / 方形 / 竖屏），在页面里直接下载或分享。
+
+推荐桌面版 Chrome / Edge；较新的手机也能跑。
+
+| 水 | 萤火虫 | 花园 |
+|---|---|---|
+| ![Water](docs/water.jpg) | ![Fireflies](docs/fireflies.jpg) | ![Garden](docs/garden.jpg) |
+
+| 墨 | 沙 |
+|---|---|
+| ![Ink](docs/ink.jpg) | ![Sand](docs/sand.jpg) |
+
+所有效果共同的原则：**特效要改变真实的画面，而不是贴在画面上。** 水会折射你的画面，萤火虫会照亮你的手和房间，植物吸收场景的颜色并把影子投在画面上。人像分割让每个效果都知道“你”在哪：可以绕到你身后、贴着你的轮廓、随你的动作而动。
+
+## 五个作品
+
+### 水
+GPU 上解二维波动方程，用水面法线折射实时画面，带色散、菲涅尔反射、焦散和高光。
+手指划过留下尾迹 · 捏合落下一滴水 · 张开手掌推出大浪 · 身体移动会搅动水面 · `1` `2` `3` 切换清水 / 糖浆 / 果冻 · `空格` 平静水面
+
+### 萤火虫
+350 只萤火虫按鸟群算法（boids）飞行，闪光通过 Kuramoto 耦合逐渐同步，和真实的萤火虫一样。它们的光真的会照亮经过的地方。
+张开手掌保持不动，它们会一只只落到指尖 · 握拳惊散 · 双手捧起变成灯笼 · 挥手吹起一阵风 · 拍手让闪光同步扩散
+
+### 花园
+指尖画出藤蔓，沿路径生长出叶子、卷须和花朵；全部由弹簧骨架驱动，会随风摆、被手拨开再弹回。
+指一下画藤蔓 · 另一只手张开花开、握拳花合 · 双手张开一秒，藤蔓沿你的轮廓爬满全身 · 比 V 字手势让花园凋谢
+
+### 墨
+实时流体模拟。指尖拖着墨在水里走，卷成涡旋，缓缓下沉成蘑菇状的墨团。墨是真实的颜料模型（靛蓝、胭脂、铬绿、藤黄），按吸光度相减混色：靛蓝加藤黄会变成深绿，薄处鲜艳、浓处发暗。
+划手指拖墨 · 张开手掌搅动 · 捏合滴下一团墨 · `1` `2` `3` 水中墨 / 烟 / 光 · `空格` 清空
+
+### 沙
+手掌扫过身体，那一部分的你就化成沙被风吹走，露出身后的房间。沙子带着你真实的颜色，分尘、粒、片三种。握拳，沙子盘旋飞回，你重新拼合。
+先侧身一秒让它记住背景 · 张开手掌扫过自己 · 握拳（或 `空格`）复原 · 等约 10 秒也会自己复原
+
+### 全局按键与链接
+`R` 录 6 秒短视频（先 3-2-1 倒计时）· `D` 显示手部关键点 · `Esc` 回首页。每个作品有独立链接，包括模式，例如 [`#/ink?mode=3`](https://0xrichardlu.github.io/gesture-lab/#/ink?mode=3)。链接加 `?synthetic=1` 不用摄像头即可运行。
+
+| 鼠标 | 触屏 | 对应手势 |
+|---|---|---|
+| 拖动 | 单指 | 伸出食指 |
+| 单击 | 轻点 | 捏合 |
+| 右键拖动 | 双指 | 张开手掌 |
+| 按住 `F` | 三指 | 握拳 |
+
+## 本地运行
+
+```bash
+npm install        # 同时把 MediaPipe wasm 运行时复制到 public/wasm
+npm run dev        # http://localhost:5173 （无摄像头：http://localhost:5173/?synthetic=1）
+npm run build      # 静态构建到 dist/
+```
+
+## 技术要点
+
+- **追踪不占主线程**：MediaPipe HandLandmarker 和人像分割跑在 Web Worker 里，主线程保持满帧渲染。
+- **低延迟平滑**：One-Euro 滤波 + 最多 40 ms 的速度外推，特效始终贴着手。
+- **墨**：GPU stable fluids（涡度约束、20 次 Jacobi 压力迭代、MacCormack 平流），染料存的是吸光度，按 Beer–Lambert 渲染，所以混色像颜料。
+- **沙**：从画面中持续学习“没有人的房间”（clean plate），用三次 B 样条上采样的侵蚀网格 + 多层噪声做碎裂边缘，实例化渲染三种沙粒，旋度噪声风场。
+- **短视频**：合成 WebGL 与 HUD 画布，按人物位置裁切成所选比例，烧录带链接的小水印，浏览器支持时录 H.264 MP4。
+
+更多细节见 [英文 README](README.md#how-it-works)。
+
+## 隐私
+
+一切都在本地运行，摄像头画面只在你的浏览器里处理，不会上传。
+
+## 许可
+
+[MIT](LICENSE)

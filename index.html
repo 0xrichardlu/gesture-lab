@@ -4,7 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Hand-gesture interactive visuals in the browser: water, fireflies, a living garden, ink in water and dissolving into sand." />
+  <meta name="theme-color" content="#07090a" />
   <title>Gesture Lab — Living Light</title>
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Gesture Lab — play with water, light, ink and sand using only your hands" />
+  <meta property="og:description" content="Real-time hand- and body-tracking visuals in the browser. Webcam, WebGL fluids, fireflies that land on your fingers, and dissolving into sand. Nothing leaves your device." />
+  <meta property="og:url" content="https://0xrichardlu.github.io/gesture-lab/" />
+  <meta property="og:image" content="https://0xrichardlu.github.io/gesture-lab/social.jpg" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Gesture Lab — play with light using only your hands" />
+  <meta name="twitter:description" content="Webcam + WebGL: water, fireflies, a living garden, ink in water and dissolving into sand. Runs in your browser." />
+  <meta name="twitter:image" content="https://0xrichardlu.github.io/gesture-lab/social.jpg" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
@@ -13,7 +25,12 @@
     <span id="demo-name"></span>
     <span class="spacer"></span>
     <span id="hint"></span>
-    <button id="rec" title="Record the canvas to a .webm file (R)">● Rec</button>
+    <select id="rec-frame" title="Clip framing">
+      <option value="wide">Full</option>
+      <option value="square">Square</option>
+      <option value="tall">Vertical</option>
+    </select>
+    <button id="rec" title="Record a 6-second clip (R)"><i></i>Rec</button>
     <span id="fps">-- fps</span>
     <select id="cam-select" title="Camera"></select>
   </header>
@@ -22,7 +39,15 @@
     <div id="guide" hidden></div>
     <div id="home" hidden>
       <h1>Living Light</h1>
-      <p class="sub">Play with water, light, plants, ink and sand using only your hands · <kbd>D</kbd> landmarks · <kbd>R</kbd> record · <kbd>Esc</kbd> back</p>
+      <p class="sub">Play with water, light, plants, ink and sand using only your hands · <kbd>R</kbd> record a clip · <kbd>Esc</kbd> back</p>
+      <div id="gate">
+        <p id="gate-title">Step in front of your webcam</p>
+        <div class="gate-btns">
+          <button id="start-cam" class="primary">Start camera</button>
+          <button id="start-mouse">No camera? Use your mouse</button>
+        </div>
+        <p id="gate-error" hidden></p>
+      </div>
       <div class="cards">
         <a class="card feature" href="#/water"><canvas data-preview="water"></canvas><b>I</b><h2>Water</h2><p>Step inside the water. Fingers leave ripples on the surface; pinch to let a drop fall.</p></a>
         <a class="card" href="#/fireflies"><canvas data-preview="fireflies"></canvas><b>II</b><h2>Fireflies</h2><p>Open your palm and wait for them to land. Make a fist and they scatter. Cup both hands to hold a lantern.</p></a>
@@ -32,7 +57,22 @@
       </div>
       <p class="foot">Everything runs locally in your browser. The camera feed never leaves your device.</p>
     </div>
-    <div id="loading">Starting camera and hand tracking…</div>
+    <div id="loading" hidden></div>
+    <div id="countdown" hidden></div>
+    <div id="legend">Drag = pointing finger · Click = pinch · Right-drag = open palm · Hold <kbd>F</kbd> = fist</div>
+    <div id="share" hidden>
+      <div class="sheet">
+        <video id="share-video" muted loop playsinline></video>
+        <div class="side">
+          <h3>Your clip</h3>
+          <p id="share-caption"></p>
+          <button id="share-native" class="primary">Share…</button>
+          <button id="share-dl" class="primary">Download</button>
+          <button id="share-copy">Copy caption + link</button>
+          <button id="share-close">Close</button>
+        </div>
+      </div>
+    </div>
   </main>
   <script type="module" src="./src/main.ts"></script>
 </body>

@@ -115,7 +115,7 @@ export class BodyField {
   }
 
   /** Debugging / screenshots: a synthetic silhouette (head, torso, a waving arm) instead of the camera. */
-  fake(t: number | null) {
+  fake(t: number | null, dx = 0) {
     if (t === null) { this.fakeT = -1; return; }
     if (this.fakeT >= 0 && t - this.fakeT < 1 / 20) return;
     this.fakeT = t;
@@ -125,12 +125,12 @@ export class BodyField {
       // x, y in image coords (not mirrored), y down, aspect-corrected through ax
       const ax = 16 / 9;
       const e = (cx: number, cy: number, rx: number, ry: number) => Math.hypot((x - cx) * ax / rx, (y - cy) / ry);
-      const head = e(0.5 + sway, 0.36, 0.11, 0.17);
-      const torso = e(0.5 + sway * 0.5, 1.05, 0.42, 0.5);
-      const neck = e(0.5 + sway * 0.7, 0.55, 0.06, 0.1);
+      const head = e(0.5 + dx + sway, 0.36, 0.11, 0.17);
+      const torso = e(0.5 + dx + sway * 0.5, 1.05, 0.42, 0.5);
+      const neck = e(0.5 + dx + sway * 0.7, 0.55, 0.06, 0.1);
       // forearm: capsule from elbow to hand, waving
       const ang = -1.2 + Math.sin(t * 1.6) * 0.5;
-      const ex = 0.72, ey = 0.72, hx = ex + Math.cos(ang) * 0.12, hy = ey + Math.sin(ang) * 0.12 * 1.78;
+      const ex = 0.72 + dx, ey = 0.72, hx = ex + Math.cos(ang) * 0.12, hy = ey + Math.sin(ang) * 0.12 * 1.78;
       const vx = hx - ex, vy = hy - ey, k = Math.max(0, Math.min(1, ((x - ex) * vx + (y - ey) * vy) / (vx * vx + vy * vy)));
       const arm = Math.hypot((x - ex - vx * k) * ax, y - ey - vy * k) / 0.05;
       return Math.min(head, torso, neck, arm);

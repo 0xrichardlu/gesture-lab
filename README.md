@@ -1,8 +1,22 @@
+<p align="right"><b>English</b> · <a href="README_zh.md">中文</a></p>
+
 # Gesture Lab · Living Light
 
-Hand-gesture interactive visuals that run entirely in the browser. Point your webcam at yourself and play with water, fireflies, a living garden, ink and sand using only your hands.
+**Play with water, fireflies, a living garden, ink and sand using only your hands.** Real-time hand and body tracking plus GPU simulations, entirely in your browser. Nothing is uploaded.
 
-**Live demo:** https://0xrichardlu.github.io/gesture-lab/ (needs a webcam; best in desktop Chrome or Edge)
+<p>
+  <a href="https://0xrichardlu.github.io/gesture-lab/"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-open%20in%20browser-e9d9a8?style=flat-square"></a>
+  <img alt="MIT" src="https://img.shields.io/badge/license-MIT-b9d99a?style=flat-square">
+  <img alt="Runs locally" src="https://img.shields.io/badge/camera-never%20leaves%20your%20device-9fd3e6?style=flat-square">
+  <a href="https://github.com/0xrichardlu/gesture-lab/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/0xrichardlu/gesture-lab?style=flat-square&color=ffb2a8"></a>
+</p>
+
+[![Gesture Lab](public/social.jpg)](https://0xrichardlu.github.io/gesture-lab/)
+
+### ▶ [Try it in 5 seconds](https://0xrichardlu.github.io/gesture-lab/)
+Open the link, press **Start camera** and raise a hand. No webcam? Press **Use your mouse** and play with a painted stand-in. Press **Rec** for a 6-second clip (MP4, full, square or vertical) that you can share straight from the page.
+
+Best in desktop Chrome or Edge; works on recent phones too.
 
 | Water | Fireflies | Garden |
 |---|---|---|
@@ -82,7 +96,18 @@ Sweep a hand across yourself and that part of you crumbles into sand and blows a
 | Wait | after about 10 s you come back by yourself |
 
 ### Global keys
-`D` shows the hand landmarks · `R` records the canvas to a `.webm` file · `Esc` goes back to the home page. Switch cameras from the drop-down in the top-right corner.
+`R` records a 6-second clip (3-2-1 countdown first; choose Full / Square / Vertical next to the button) · `D` shows the hand landmarks · `Esc` goes back to the home page. Switch cameras from the drop-down in the top-right corner.
+
+### Links
+Each demo has its own link, including its mode, e.g. [`#/ink?mode=3`](https://0xrichardlu.github.io/gesture-lab/#/ink?mode=3) opens Ink in light mode. Add `?synthetic=1` to run without a camera (mouse or touch as the hand).
+
+### No camera
+| Mouse | Touch | Hand gesture |
+|---|---|---|
+| drag | one finger | pointing finger |
+| click | tap | pinch |
+| right-drag | two fingers | open palm |
+| hold `F` | three fingers | fist |
 
 ## Run locally
 
@@ -92,7 +117,7 @@ npm run dev        # http://localhost:5173
 npm run build      # static build in dist/
 ```
 
-Keep the browser window in the foreground: background tabs are throttled to a few frames per second.
+Keep the browser window in the foreground: background tabs are throttled to a few frames per second. `http://localhost:5173/?synthetic=1` runs every demo without a camera.
 
 ## How it works
 
@@ -117,6 +142,8 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
   - The grid is upsampled with a cubic B-spline and thresholded against 4 octaves of noise. A band of per-grain random dissolve sits ahead of the break, so the edge disintegrates instead of being cut.
   - Breaking cells emit dust, streaking grains and tumbling flakes, drawn as instanced quads and coloured from a 320×180 copy of the video at their exact spot. The air is curl noise (divergence-free), so the sand swirls without bunching up.
   - On a fist, grains spiral home (a stiffening spring plus a decaying swirl). Each cell heals when its grains arrive.
+- **Clips.** The recorder composites the WebGL and HUD canvases, crops to the chosen framing around the person, burns in a small watermark with the link, and records H.264 MP4 where the browser supports it (WebM otherwise).
+- **Adaptive quality.** If a demo can't hold about 40 fps, the render resolution steps down.
 - **Finish.** A final pass rolls off highlights softly, then adds a slight vignette and fine film grain.
 - **Garden** (`src/demos/garden.ts`, `flower.ts`, `foliage.ts`):
   - Vines are dynamic ribbons, shaded in the fragment shader as if they were cylinders.
@@ -126,7 +153,8 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 ```
 src/
   main.ts            app shell: camera, worker, router, render loop
-  core/              camera, hand + body worker, gesture tracker, body field, Three.js stage, recorder
+  core/              camera, hand + body worker, gesture tracker, body field, Three.js stage, recorder,
+                     synthetic camera + pointer hands (no-camera mode)
   demos/             water, fireflies, garden (+ flower, foliage), ink, sand, home
 ```
 
