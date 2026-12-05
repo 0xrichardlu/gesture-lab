@@ -6,11 +6,14 @@ import { CLARITY_GLSL } from '../core/stage';
 /**
  * Water: a 2D wave equation solved on the GPU; the normals of the height field refract the
  * real camera image. The effect *is* the distortion of the picture, not graphics drawn on top.
+ * With the person's silhouette: moving your body makes waves, caustic light plays over you, and
+ * fingertips release bubbles that refract the scene.
  */
 
 const SIM_W = 512;
 const MAX_SEG = 12;  // fingertip segments injected per frame
-const MAX_DROP = 6;  // drops / palm pushes per frame
+const MAX_DROP = 8;  // drops / palm pushes / bubble pops per frame
+const BN = 120;      // max bubbles
 
 const MODES = [
   { name: 'Clear', damp: 0.988, rate: 120, tint: [1.0, 1.0, 1.0], sat: 1.0 },
@@ -32,7 +35,8 @@ const simFrag = /* glsl */ `
 precision highp float;
 uniform sampler2D uState;
 uniform vec2 uTexel;
-uniform float uDamp, uAspect, uRadius, uTime, uSwell;
+uniform float uDamp, uAspect, uRadius, uTime, uSwell, uBodyK;
+uniform sampler2D uBody;
 uniform vec4 uSeg[${MAX_SEG}];
 uniform float uSegS[${MAX_SEG}];
 uniform int uSegN;
@@ -57,6 +61,8 @@ void main(){
   // Idle swell: a faint, slowly drifting low-frequency push so the surface is never perfectly still
   vec2 q = p * 3.0 + vec2(uTime * 0.07, -uTime * 0.05);
   next += (noise(q) + noise(q * 1.9 + 5.3) * 0.5 - 0.75) * uSwell;
+  // Body waves: wherever the silhouette just moved, push the surface
+  next -= texture2D(uBody, vec2(1.0 - vUv.x, vUv.y)).g * uBodyK;
 
   float r2 = uRadius * uRadius;
   for (int i = 0; i < ${MAX_SEG}; i++) {
@@ -78,11 +84,32 @@ const renderFrag = /* glsl */ `
 precision highp float;
 uniform sampler2D uState, uVideo;
 uniform vec2 uTexel;
-uniform float uTime, uSlope, uRefr, uSpec, uAspect, uSat;
+uniform float uTime, uSlope, uRefr, uSpec, uAspect, uSat, uCaustic;
 uniform vec3 uTint;
+uniform sampler2D uBody;
 varying vec2 vUv;
 ${NOISE}
 ${CLARITY_GLSL}
+
+vec2 hash2(vec2 p){ p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
+// Distance between the nearest and second-nearest moving cell points: small along cell borders
+float cellEdge(vec2 p, float t){
+  vec2 i = floor(p), f = fract(p);
+  float d1 = 8.0, d2 = 8.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y));
+    vec2 o = 0.5 + 0.4 * sin(t + 6.2831 * hash2(i + g));
+    float d = length(g + o - f);
+    if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+  }
+  return d2 - d1;
+}
+// Pool-floor caustics: two drifting layers of bright, thin cell borders
+float caustic(vec2 p, float t){
+  float a = 1.0 - smoothstep(0.0, 0.22, cellEdge(p, t));
+  float b = 1.0 - smoothstep(0.0, 0.18, cellEdge(p * 1.7 + 3.7, t * 1.3));
+  return a * a * 0.65 + b * b * 0.45;
+}
 
 float H(vec2 uv){ return texture2D(uState, uv).r; }
 vec3 vid(vec2 uv){ return texture2D(uVideo, vec2(1.0 - uv.x, uv.y)).rgb; }   // mirrored
@@ -109,6 +136,14 @@ void main(){
   vec2 off = n.xy * uRefr + amb * 0.0035;
   float ab = clamp(length(n.xy) * 0.6, 0.0, 0.35);
   vec3 col = clarity(vec3(vid(uv + off * (1.0 + ab)).r, vid(uv + off).g, vid(uv + off * (1.0 - ab)).b));
+
+  // Caustic light playing over the person, as if sunlight came through the surface above
+  float body = smoothstep(0.3, 0.8, texture2D(uBody, vec2(1.0 - (uv.x + off.x), uv.y + off.y)).r);
+  if (body > 0.0) {
+    vec2 cq = vec2(uv.x * uAspect, uv.y) * 4.5 + amb * 1.2 + n.xy * 2.0;
+    float ca = caustic(cq, uTime * 0.9);
+    col *= 1.0 + vec3(0.16, 0.22, 0.26) * ca * body * uCaustic;
+  }
 
   // Relief shading: slopes facing the light brighten, slopes facing away darken, like embossed glass
   vec3 L = normalize(vec3(-0.45, 0.55, 0.7));
@@ -142,6 +177,36 @@ void main(){
   gl_FragColor = vec4(col, 1.0);
 }`;
 
+const bubbleVert = /* glsl */ `
+attribute float aR; attribute float aA;
+uniform float uH;
+varying vec2 vC; varying float vR; varying float vA;
+void main(){
+  vC = position.xy; vR = aR; vA = aA;
+  gl_Position = vec4(position.xy * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = aR * 2.0 * uH;
+}`;
+// A bubble is a tiny inverted lens: it shows a flipped, magnified view of what is around it,
+// with a bright thin rim and a specular dot.
+const bubbleFrag = /* glsl */ `
+uniform sampler2D uVideo; uniform float uAspect;
+varying vec2 vC; varying float vR; varying float vA;
+${CLARITY_GLSL}
+vec3 vid(vec2 uv){ return texture2D(uVideo, vec2(1.0 - uv.x, uv.y)).rgb; }
+void main(){
+  vec2 p = gl_PointCoord * 2.0 - 1.0; p.y = -p.y;
+  float d = length(p);
+  if (d > 1.0) discard;
+  vec2 off = -p * vR * vec2(1.0 / uAspect, 1.0) * 1.6 * (1.0 - d * d * 0.4);
+  vec3 c = clarity(vid(vC + off)) * 1.06;
+  float rim = smoothstep(0.72, 0.97, d) * (1.0 - smoothstep(0.97, 1.0, d) * 0.6);
+  c = mix(c, vec3(0.92, 0.97, 1.0), rim * 0.6);
+  c += vec3(1.0) * smoothstep(0.32, 0.0, length(p - vec2(-0.38, 0.42))) * 0.9;
+  c += vec3(0.7, 0.85, 1.0) * smoothstep(0.25, 0.0, length(p - vec2(0.45, -0.5))) * 0.25;
+  float a = mix(0.82, 1.0, rim) * smoothstep(1.0, 0.94, d) * vA;
+  gl_FragColor = vec4(c, a);
+}`;
+
 interface Track { tips: { x: number; y: number }[]; palm: { x: number; y: number }; pinching: boolean; speed: number }
 
 export function water(): Demo {
@@ -155,6 +220,43 @@ export function water(): Demo {
   let stepAcc = 0;
   let simH = 288;
   let nextIdleDrop = 1;
+  // Bubbles (texture coords, v up; r = radius as a fraction of the frame height)
+  const bx = new Float32Array(BN), by = new Float32Array(BN), bvx = new Float32Array(BN), bvy = new Float32Array(BN);
+  const br = new Float32Array(BN), bage = new Float32Array(BN), blife = new Float32Array(BN).fill(-1), bseed = new Float32Array(BN);
+  let bubbleGeo!: THREE.BufferGeometry, bubbleMat!: THREE.ShaderMaterial;
+  const bPos = new Float32Array(BN * 3), bR = new Float32Array(BN), bA = new Float32Array(BN);
+  const pops: number[] = [];
+
+  function spawnBubble(x: number, y: number, r: number, vx = 0, vy = 0) {
+    let i = blife.findIndex((l, k) => l < 0 || bage[k] >= l);
+    if (i < 0) return;
+    bx[i] = x + (Math.random() - 0.5) * 0.01; by[i] = y + (Math.random() - 0.5) * 0.01;
+    bvx[i] = vx; bvy[i] = vy; br[i] = r; bage[i] = 0; blife[i] = 2.5 + Math.random() * 3; bseed[i] = Math.random() * 10;
+  }
+
+  function updateBubbles(dt: number) {
+    for (let i = 0; i < BN; i++) {
+      if (blife[i] < 0 || bage[i] >= blife[i]) { bA[i] = 0; bR[i] = 0; continue; }
+      bage[i] += dt;
+      // Bigger bubbles rise faster; all of them wobble side to side
+      const rise = 0.08 + br[i] * 7;
+      bvy[i] += (rise - bvy[i]) * Math.min(1, dt * 2.5);
+      bvx[i] *= Math.exp(-dt * 2);
+      bx[i] += (bvx[i] + Math.sin(bage[i] * 5 + bseed[i]) * 0.025) * dt;
+      by[i] += bvy[i] * dt;
+      if (bage[i] >= blife[i] || by[i] > 1.02) {
+        // Pop: a tiny ring on the surface
+        if (by[i] < 1) pops.push(bx[i], by[i], 0.06 + br[i] * 4);
+        blife[i] = -1; bA[i] = 0; bR[i] = 0; continue;
+      }
+      bPos[i * 3] = bx[i]; bPos[i * 3 + 1] = by[i];
+      bR[i] = br[i] * Math.min(1, bage[i] / 0.15);
+      bA[i] = Math.min(1, bage[i] / 0.1);
+    }
+    bubbleGeo.attributes.position.needsUpdate = true;
+    bubbleGeo.attributes.aR.needsUpdate = true;
+    bubbleGeo.attributes.aA.needsUpdate = true;
+  }
 
   function setMode(m: number) {
     mode = (m + MODES.length) % MODES.length;
@@ -193,6 +295,8 @@ export function water(): Demo {
         segs.push(a.x, a.y, p.x, p.y);
         // A still finger only rests on the surface; the faster it moves the deeper the wake
         segS.push(Math.min(0.18, 0.006 + speed * 0.08) * (i === 1 ? 1.25 : 1));
+        // Fast strokes shed a trail of small bubbles
+        if (speed > 1.2 && Math.random() < dt * speed * (i === 1 ? 5 : 1.5)) spawnBubble(p.x, p.y, 0.004 + Math.random() * 0.008, (p.x - a.x) / Math.max(dt, 1e-3) * 0.15, 0);
         if (i === 1) {
           // Index finger suddenly darting off: a light tap ring where it started
           if (speed > 2.2 && tr.speed < 0.6) drop(a.x, a.y, 0.3);
@@ -201,7 +305,10 @@ export function water(): Demo {
       });
       tr.tips = tips;
 
-      if (h.pinching && !tr.pinching) drop(h.pinchPt.x, 1 - h.pinchPt.y, 0.9);
+      if (h.pinching && !tr.pinching) {
+        drop(h.pinchPt.x, 1 - h.pinchPt.y, 0.9);
+        for (let k = 0; k < 7; k++) spawnBubble(h.pinchPt.x, 1 - h.pinchPt.y, 0.004 + Math.random() * 0.014, (Math.random() - 0.5) * 0.3, Math.random() * 0.2);
+      }
       tr.pinching = h.pinching;
 
       if (h.openness > 0.6) {
@@ -211,6 +318,8 @@ export function water(): Demo {
       tr.palm = palm;
     }
     for (const id of [...tracks.keys()]) if (!seen.has(id)) tracks.delete(id);
+    while (pops.length && drops.length / 3 < MAX_DROP) drops.push(...pops.splice(0, 3));
+    pops.length = 0;
 
     // With no hands around, an occasional tiny drop keeps the surface alive
     if (!hands.length && t > nextIdleDrop) {
@@ -222,9 +331,11 @@ export function water(): Demo {
 
   return {
     title: 'Water',
+    needsBody: true,
     guide: [
       ['Sweep a finger', 'leave a wake on the surface'],
-      ['Pinch', 'let a drop fall'],
+      ['Move your body', 'the water moves with you'],
+      ['Pinch', 'let a drop fall, release bubbles'],
       ['Push an open palm', 'make a wave'],
       ['Keys 1 / 2 / 3', 'clear · syrup · jelly'],
     ],
@@ -247,7 +358,7 @@ export function water(): Demo {
         vertexShader: quadVert, fragmentShader: simFrag, depthTest: false,
         uniforms: {
           uState: { value: null }, uTexel: { value: texel }, uDamp: { value: MODES[0].damp }, uAspect: { value: aspect },
-          uRadius: { value: 0.008 }, uTime: { value: 0 }, uSwell: { value: 0 },
+          uRadius: { value: 0.008 }, uTime: { value: 0 }, uSwell: { value: 0 }, uBody: c.stage.body.uniform, uBodyK: { value: 0.0045 },
           uSeg: { value: Array.from({ length: MAX_SEG }, () => new THREE.Vector4()) },
           uSegS: { value: new Array(MAX_SEG).fill(0) }, uSegN: { value: 0 },
           uDrop: { value: Array.from({ length: MAX_DROP }, () => new THREE.Vector3()) }, uDropN: { value: 0 },
@@ -258,7 +369,7 @@ export function water(): Demo {
         uniforms: {
           uState: { value: null }, uVideo: { value: c.stage.videoTex }, uTexel: { value: texel },
           uTime: { value: 0 }, uSlope: { value: 9 }, uRefr: { value: 0.028 }, uSpec: { value: 1.6 }, uAspect: { value: aspect },
-          uTint: { value: new THREE.Vector3(1, 1, 1) }, uSat: { value: 1 },
+          uTint: { value: new THREE.Vector3(1, 1, 1) }, uSat: { value: 1 }, uBody: c.stage.body.uniform, uCaustic: { value: 1 },
         },
       });
       const quad = new THREE.PlaneGeometry(2, 2);
@@ -267,6 +378,19 @@ export function water(): Demo {
         m.frustumCulled = false; // the vertex shader outputs clip space directly
         scene.add(m);
       }
+      bubbleGeo = new THREE.BufferGeometry();
+      bubbleGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3).setUsage(THREE.DynamicDrawUsage));
+      bubbleGeo.setAttribute('aR', new THREE.BufferAttribute(bR, 1).setUsage(THREE.DynamicDrawUsage));
+      bubbleGeo.setAttribute('aA', new THREE.BufferAttribute(bA, 1).setUsage(THREE.DynamicDrawUsage));
+      bubbleMat = new THREE.ShaderMaterial({
+        vertexShader: bubbleVert, fragmentShader: bubbleFrag, transparent: true, depthTest: false, depthWrite: false,
+        uniforms: { uVideo: { value: c.stage.videoTex }, uAspect: { value: aspect }, uH: { value: 720 } },
+      });
+      const bubbles = new THREE.Points(bubbleGeo, bubbleMat);
+      bubbles.frustumCulled = false;
+      bubbles.renderOrder = 1;
+      viewScene.add(bubbles);
+      c.stage.onResize(() => (bubbleMat.uniforms.uH.value = c.stage.height * c.stage.renderer.getPixelRatio()));
       c.stage.use(viewScene, cam);
       clear();
       setMode(0);
@@ -279,6 +403,8 @@ export function water(): Demo {
 
     update(f: Frame) {
       const r = ctx.stage.renderer;
+      const dt = Math.min(f.dt, 0.05);
+      updateBubbles(dt);
       const { segs, segS, drops } = collect(f.hands.slice(0, 2), f.dt, f.t);
       const u = simMat.uniforms;
       u.uDamp.value = MODES[mode].damp;
@@ -316,6 +442,8 @@ export function water(): Demo {
       rts.forEach((rt) => rt.dispose());
       simMat.dispose();
       viewMat.dispose();
+      bubbleGeo.dispose();
+      bubbleMat.dispose();
     },
   };
 }

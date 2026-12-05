@@ -39,10 +39,12 @@ async function boot() {
   const hands = await HandWorker.create(handsDelegate);
   console.info('[hands] worker delegate =', hands.delegate);
   // Timings in ms (exponential average); detectHz = detections per second.
-  const perf = { hands: 0, detectHz: 0, demo: 0, render: 0, frame: 0 };
+  const perf = { hands: 0, seg: 0, detectHz: 0, demo: 0, render: 0, frame: 0 };
   const tick = (k: keyof typeof perf, t0: number) => (perf[k] = perf[k] * 0.9 + (performance.now() - t0) * 0.1);
   // Console debugging: __lab.perf, __lab.hands, and __lab.fakeHands to inject scripted hands.
-  Object.assign(window, { __lab: { get hands() { return lastHands; }, get demo() { return demo; }, stage, perf, fakeHands: null as Hand[] | null } });
+  // __lab.fakeBody = true replaces the segmentation mask with a synthetic moving silhouette.
+  const lab = { get hands() { return lastHands; }, get demo() { return demo; }, stage, perf, fakeHands: null as Hand[] | null, fakeBody: false };
+  Object.assign(window, { __lab: lab });
   const recorder = new Recorder([stage.renderer.domElement, stage.hudCanvas]);
   $('loading').hidden = true;
 
@@ -74,6 +76,8 @@ async function boot() {
     $('home').hidden = !!routes[id];
     $('demo-name').textContent = demo.title;
     document.body.dataset.demo = id || 'home';
+    stage.body.setEnabled(!!demo.needsBody);
+    hands.setBody(!!demo.needsBody);
     await demo.init(ctx);
     showGuide(demo);
     if (token === switching) ready = true;
@@ -119,6 +123,8 @@ async function boot() {
     if (res) {
       gestures.update(res, res.ts / 1000);
       perf.hands = perf.hands * 0.9 + res.ms * 0.1;
+      perf.seg = perf.seg * 0.9 + res.segMs * 0.1;
+      if (res.mask) stage.body.push(res.mask);
       detections++;
     }
     const frame: Frame = { t: now / 1000, dt, fps, hands: (lastHands = gestures.extrapolate(now / 1000)) };
@@ -126,8 +132,11 @@ async function boot() {
       lastVideoTime = video.currentTime;
       hands.send(video, detW, detH, now);
     }
-    const fake = (window as unknown as { __lab: { fakeHands: Hand[] | null } }).__lab.fakeHands;
-    if (fake) frame.hands = fake; // debugging: scripted hands replace the camera
+    if (lab.fakeHands) frame.hands = lab.fakeHands; // debugging: scripted hands replace the camera
+    if (stage.body.enabled) {
+      stage.body.fake(lab.fakeBody ? now / 1000 : null);
+      stage.body.step(dt);
+    }
     if (frame.hands.length || (guideUntil && now > guideUntil)) hideGuide();
 
     stage.hud.clearRect(0, 0, stage.width, stage.height);

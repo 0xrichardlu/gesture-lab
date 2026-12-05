@@ -3,7 +3,7 @@ import type { Frame, Hand } from '../core/gestures';
 import type { Demo, DemoCtx } from './types';
 
 const N = 350;
-const FREE = 0, PERCHED = 1, LEADER = 2;
+const FREE = 0, PERCHED = 1, LEADER = 2, ORBIT = 3;
 /** Landmarks a firefly may land on: fingertips, knuckles, wrist */
 const SLOTS = [4, 8, 12, 16, 20, 3, 7, 11, 15, 19, 6, 10, 14, 18, 0];
 const LEADERS = 11;
@@ -16,11 +16,13 @@ const LIGHT_DIV = 4; // the light buffer is rendered at 1/4 resolution
  */
 
 const vert = /* glsl */ `
-attribute float aBright; attribute float aSize; attribute vec3 aColor;
-uniform float uSize;
+attribute float aBright; attribute float aSize; attribute vec3 aColor; attribute float aLayer;
+uniform float uSize, uLayer;
 varying float vB; varying vec3 vColor; varying float vBlur;
 void main(){
   vB = aBright; vColor = aColor;
+  // Drawn in two passes around the person cutout: behind (uLayer 0) and in front (uLayer 1). uLayer < 0 draws all.
+  if (uLayer >= 0.0 && abs(aLayer - uLayer) > 0.5) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   // Depth of field: fireflies close to the camera become big soft discs
   vBlur = smoothstep(0.8, 3.6, position.z);
@@ -67,6 +69,9 @@ export function fireflies(): Demo {
   const phase = new Float32Array(N), freq = new Float32Array(N), wander = new Float32Array(N);
   const boost = new Float32Array(N), offX = new Float32Array(N), offY = new Float32Array(N);
   const mode = new Uint8Array(N), slotOf = new Int16Array(N);
+  // Orbit around the person: angle, angular speed, ring radius and ring height (screen y within the body)
+  const oA = new Float32Array(N), oW = new Float32Array(N), oR = new Float32Array(N), oH = new Float32Array(N);
+  const layer = new Float32Array(N).fill(1);
   const handOf: (string | null)[] = new Array(N).fill(null);
   // Neighbour sums (recomputed every frame)
   const sx = new Float32Array(N), sy = new Float32Array(N), ax = new Float32Array(N), ay = new Float32Array(N);
@@ -179,11 +184,13 @@ export function fireflies(): Demo {
 
   return {
     title: 'Fireflies',
+    needsBody: true,
     guide: [
       ['Open palm, keep still', 'they come and land on it'],
       ['Make a fist', 'they scatter'],
       ['Point', 'a few follow your fingertip'],
       ['Cup both hands', 'they gather into a lantern'],
+      ['Just stand there', 'some of them circle around you'],
     ],
     init(c) {
       ctx = c;
@@ -217,18 +224,29 @@ export function fireflies(): Demo {
       geo.setAttribute('aBright', new THREE.BufferAttribute(bright, 1).setUsage(THREE.DynamicDrawUsage));
       geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
       geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-      const mat = new THREE.ShaderMaterial({
-        vertexShader: vert, fragmentShader: frag, uniforms: { uSize: { value: 20 } },
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      });
-      const pts = new THREE.Points(geo, mat);
-      pts.frustumCulled = false;
-      scene.add(pts);
+      geo.setAttribute('aLayer', new THREE.BufferAttribute(layer, 1).setUsage(THREE.DynamicDrawUsage));
+      // Behind-you fireflies -> the person (cutout of the video) -> in-front fireflies
+      const uSize = { value: 20 };
+      const mkPts = (lay: number, order: number) => {
+        const m = new THREE.ShaderMaterial({
+          vertexShader: vert, fragmentShader: frag, uniforms: { uSize, uLayer: { value: lay } },
+          transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+        });
+        const p = new THREE.Points(geo, m);
+        p.frustumCulled = false;
+        p.renderOrder = order;
+        scene.add(p);
+      };
+      mkPts(0, 1);
+      const cutout = c.stage.makeCutout(2);
+      cutout.material.uniforms.uRim.value = 1.6; // fireflies light up the edge of your silhouette
+      mkPts(1, 3);
+      const mat = { uniforms: { uSize } };
 
       // Light pass: same points, much larger and softer, rendered into a low-res buffer
       lightRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
       const lightMat = new THREE.ShaderMaterial({
-        vertexShader: vert, fragmentShader: lightFrag, uniforms: { uSize: { value: 20 } },
+        vertexShader: vert, fragmentShader: lightFrag, uniforms: { uSize: { value: 20 }, uLayer: { value: -1 } },
         transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
       });
       const lightPts = new THREE.Points(geo, lightMat);
@@ -295,6 +313,25 @@ export function fireflies(): Demo {
         }
       }
 
+      // Orbiters: a third of the free fireflies circle the person on tilted horizontal rings
+      const body = stage.body;
+      // Body half-width (world units) at 8 heights through the silhouette, so rings hug the shoulders and head
+      const widths = new Float32Array(8);
+      if (body.present) for (let k = 0; k < 8; k++) {
+        const e = body.edgesAt(body.bbox.y0 + (body.bbox.y1 - body.bbox.y0) * (k + 0.5) / 8);
+        widths[k] = e.length >= 2 ? (e[e.length - 1].x - e[0].x) * stage.worldW * 0.5 : 0.5;
+      }
+      for (let i = 0; i < N; i++) {
+        if (body.present && mode[i] === FREE && i % 3 === 0 && !lantern) {
+          mode[i] = ORBIT;
+          stage.toWorld(body.centroid.x, body.centroid.y, v);
+          oA[i] = Math.atan2(py[i] - v.y, px[i] - v.x);
+          oW[i] = (0.35 + Math.random() * 0.45) * (Math.random() < 0.85 ? 1 : -1);
+          oR[i] = 1.0 + Math.random() * 0.45;
+          oH[i] = 0.06 + Math.random() * 0.5;
+        } else if (mode[i] === ORBIT && (!body.present || lantern)) release(i, 0.4);
+      }
+
       let inLantern = 0;
       for (let i = 0; i < N; i++) {
         let fx = 0, fy = 0, maxV = 1.3;
@@ -341,13 +378,22 @@ export function fireflies(): Demo {
             stage.toWorld(h.lm[slotOf[i]].x, h.lm[slotOf[i]].y, v);
             tx = v.x + offX[i]; ty = v.y + offY[i];
             maxV = 6;
+          } else if (m === ORBIT) {
+            oA[i] += oW[i] * dt;
+            const ry = body.bbox.y0 + (body.bbox.y1 - body.bbox.y0) * oH[i];
+            stage.toWorld(body.centroid.x, ry, v);
+            const rx = widths[Math.min(7, Math.floor(oH[i] * 8))] * oR[i] + 0.4;
+            tx = v.x + Math.cos(oA[i]) * rx;
+            ty = v.y + Math.sin(oA[i]) * rx * 0.22 + Math.sin(f.t * 1.7 + i) * 0.06;
+            maxV = 4;
           } else {
             const p = trail[Math.min(trail.length - 1, slotOf[i] * 5 + 2)] ?? v.set(px[i], py[i], 0);
             tx = p.x + Math.sin(f.t * 3 + i) * 0.12; ty = p.y + Math.cos(f.t * 2.6 + i) * 0.12;
             maxV = 7;
           }
-          fx = (tx - px[i]) * 26 - vx[i] * 8;
-          fy = (ty - py[i]) * 26 - vy[i] * 8;
+          const ks = m === ORBIT ? 6 : 26, kd = m === ORBIT ? 4 : 8;
+          fx = (tx - px[i]) * ks - vx[i] * kd;
+          fy = (ty - py[i]) * ks - vy[i] * kd;
         }
         vx[i] += fx * dt; vy[i] += fy * dt;
         const sp = Math.hypot(vx[i], vy[i]);
@@ -362,7 +408,13 @@ export function fireflies(): Demo {
         boost[i] = Math.max(0, boost[i] - dt * 1.2);
         const b = 0.14 + 0.86 * flash(phase[i]) + boost[i] + (m === PERCHED ? 0.15 : 0);
         bright[i] = b;
-        const z = m === FREE ? pz[i] : pz[i] * 0.1;
+        let z = m === FREE ? pz[i] : pz[i] * 0.1;
+        if (m === ORBIT) {
+          // Far half of the ring (upper on screen) is behind the person and a little smaller
+          const back = Math.sin(oA[i]) > 0;
+          layer[i] = back ? 0 : 1;
+          z = -Math.sin(oA[i]) * 1.2;
+        } else layer[i] = m === FREE && pz[i] < -1.2 ? 0 : 1;
         pos[i * 3] = px[i]; pos[i * 3 + 1] = py[i]; pos[i * 3 + 2] = z;
       }
 
@@ -377,6 +429,7 @@ export function fireflies(): Demo {
 
       geo.attributes.position.needsUpdate = true;
       geo.attributes.aBright.needsUpdate = true;
+      geo.attributes.aLayer.needsUpdate = true;
 
       // Render the light buffer for this frame; the background shader reads it
       const r = stage.renderer;

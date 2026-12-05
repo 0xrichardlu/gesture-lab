@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { BodyField } from './body';
 
 const CAM_Z = 10;
 const BG_Z = -30;
@@ -24,10 +25,12 @@ vec3 clarity(vec3 c){
 const bgVert = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 // Video background: light unsharp mask + clarity grade, scaled by the ambient level,
 // plus an optional light buffer (used by the fireflies to light up the scene).
+// The same shader draws the person cutout (uCut = 1): alpha = body mask, with an optional rim light,
+// so the person can be layered in front of effects that should appear behind them.
 const bgFrag = /* glsl */ `
-uniform sampler2D uVideo, uLight;
+uniform sampler2D uVideo, uLight, uBody;
 uniform vec2 uTexel, uRes;
-uniform float uDim, uSharp, uGain;
+uniform float uDim, uSharp, uGain, uCut, uRim;
 varying vec2 vUv;
 ${CLARITY_GLSL}
 void main(){
@@ -37,8 +40,46 @@ void main(){
   c = clarity(max(c + (c - b) * uSharp, 0.0));
   vec3 l = texture2D(uLight, gl_FragCoord.xy / uRes).rgb * uGain * vec3(1.0, 0.9, 0.62);
   l = l / (1.0 + l);  // a small light source saturates softly
-  gl_FragColor = vec4(c * (uDim + l), 1.0);
+  vec3 col = c * (uDim + l);
+  float a = 1.0;
+  if (uCut > 0.5) {
+    float m = texture2D(uBody, vUv).r;
+    a = smoothstep(0.35, 0.75, m);
+    // Rim: the band just inside the silhouette edge catches extra light, like light wrapping around a body
+    float e = 0.012;
+    float mn = min(min(texture2D(uBody, vUv + vec2(e, 0.0)).r, texture2D(uBody, vUv - vec2(e, 0.0)).r),
+                   min(texture2D(uBody, vUv + vec2(0.0, e * 1.78)).r, texture2D(uBody, vUv - vec2(0.0, e * 1.78)).r));
+    float rim = clamp((m - mn) * 2.5, 0.0, 1.0);
+    col += l * rim * uRim;
+  }
+  gl_FragColor = vec4(col, a);
 }`;
+
+/**
+ * Final pass: soft highlight roll-off (linear), sRGB encode, a subtle vignette and fine film grain.
+ * Replaces OutputPass, so it writes display-ready sRGB values.
+ */
+const FinishShader = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uVignette: { value: 0.16 }, uGrain: { value: 0.03 } },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+uniform sampler2D tDiffuse; uniform float uTime, uVignette, uGrain; uniform vec2 uRes;
+varying vec2 vUv;
+float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+void main(){
+  vec3 c = texture2D(tDiffuse, vUv).rgb;
+  // Highlights above 0.8 approach 1.0 smoothly instead of clipping
+  float m = max(c.r, max(c.g, c.b));
+  if (m > 0.8) c *= (0.8 + 0.2 * (1.0 - exp(-(m - 0.8) / 0.2))) / m;
+  vec3 s = toSRGB(c);
+  vec2 q = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+  s *= 1.0 - uVignette * smoothstep(0.35, 1.05, length(q));
+  float g = hash(floor(vUv * uRes) + floor(fract(uTime * 7.0) * 97.0)) - 0.5;
+  s += g * uGrain * (1.0 - s * 0.6);
+  gl_FragColor = vec4(s, 1.0);
+}`,
+};
 
 /**
  * Three.js stage: the canvas matches the camera's aspect ratio, the mirrored video is the bottom layer,
@@ -52,6 +93,9 @@ export class Stage {
   readonly hudCanvas: HTMLCanvasElement;
   readonly hud: CanvasRenderingContext2D;
   readonly videoTex: THREE.VideoTexture;
+  /** Person silhouette from segmentation (enabled per demo). */
+  readonly body: BodyField;
+  readonly finish: ShaderPass;
   scene!: THREE.Scene;
   bgMat!: THREE.ShaderMaterial;
   private black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -80,13 +124,16 @@ export class Stage {
 
     this.videoTex = new THREE.VideoTexture(video);
     this.videoTex.colorSpace = THREE.SRGBColorSpace;
+    this.body = new BodyField(this.renderer);
+    this.body.aspect = aspect;
 
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(new THREE.Scene(), this.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 1.1, 0.55, 0.6);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    this.finish = new ShaderPass(FinishShader);
+    this.composer.addPass(this.finish);
 
     this.newScene();
     addEventListener('resize', () => this.resize());
@@ -107,6 +154,7 @@ export class Stage {
       vertexShader: bgVert, fragmentShader: bgFrag, side: THREE.DoubleSide, toneMapped: false,
       uniforms: {
         uVideo: { value: this.videoTex }, uLight: { value: this.black }, uGain: { value: 0 },
+        uBody: this.body.uniform, uCut: { value: 0 }, uRim: { value: 0 },
         uTexel: { value: new THREE.Vector2(1 / (this.video.videoWidth || 1280), 1 / (this.video.videoHeight || 720)) },
         uRes: { value: this.renderer.getDrawingBufferSize(new THREE.Vector2()) },
         uDim: { value: Math.pow(bgDim, 2.2) }, // perceived brightness -> linear
@@ -125,6 +173,26 @@ export class Stage {
     this.bloom.radius = 0.55;
     this.bloom.threshold = 0.6;
     return this.scene;
+  }
+
+  /**
+   * The person, redrawn from the video on top of whatever was rendered before it (alpha = body mask).
+   * Give it a renderOrder between the "behind you" and "in front of you" layers. Shares every uniform
+   * with the background, so dim level, grade and lighting match exactly.
+   */
+  makeCutout(renderOrder: number) {
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: bgVert, fragmentShader: bgFrag, side: THREE.DoubleSide, toneMapped: false,
+      transparent: true, depthTest: false, depthWrite: false,
+      uniforms: { ...this.bgMat.uniforms, uCut: { value: 1 } },
+    });
+    const m = new THREE.Mesh(this.bg.geometry, mat);
+    m.scale.copy(this.bg.scale);
+    m.position.copy(this.bg.position);
+    m.renderOrder = renderOrder;
+    m.frustumCulled = false;
+    this.scene.add(m);
+    return m;
   }
 
   /** Lets a demo render its own scene/camera instead (e.g. a fullscreen shader). */
@@ -150,6 +218,7 @@ export class Stage {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.renderer.getDrawingBufferSize(this.bgMat.uniforms.uRes.value);
+    this.renderer.getDrawingBufferSize(this.finish.uniforms.uRes.value);
     this.camera.aspect = this.aspect;
     this.camera.updateProjectionMatrix();
     const dpr = this.renderer.getPixelRatio();
@@ -174,6 +243,7 @@ export class Stage {
   }
 
   render() {
+    this.finish.uniforms.uTime.value = performance.now() / 1000;
     this.composer.render();
   }
 }

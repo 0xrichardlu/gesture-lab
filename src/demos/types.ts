@@ -12,6 +12,8 @@ export interface Demo {
   title: string;
   /** Short gesture guide shown as an overlay when the demo opens. */
   guide?: [gesture: string, effect: string][];
+  /** Set when the demo uses the person's silhouette (enables segmentation in the worker). */
+  needsBody?: boolean;
   init(ctx: DemoCtx): void | Promise<void>;
   update(f: Frame): void;
   dispose?(): void;

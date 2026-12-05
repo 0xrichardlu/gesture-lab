@@ -1,4 +1,5 @@
 import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import type { MaskData } from './body';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -6,7 +7,9 @@ export interface HandResult {
   ts: number; // capture time, performance.now()
   landmarks: HandLandmarkerResult['landmarks'];
   handedness: HandLandmarkerResult['handedness'];
-  ms: number; // inference time
+  ms: number; // total inference time (hands + segmentation)
+  segMs: number; // segmentation time
+  mask?: MaskData; // person silhouette, when the demo asked for it
 }
 
 /** Main-thread side: sends a downscaled video frame to the worker, one at a time (skips while busy). */
@@ -40,6 +43,11 @@ export class HandWorker {
     createImageBitmap(video, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' })
       .then((bmp) => this.worker.postMessage({ type: 'frame', bmp, ts }, [bmp]))
       .catch(() => (this.busy = false));
+  }
+
+  /** Ask the worker to also run person segmentation (only demos that use the body need it). */
+  setBody(on: boolean) {
+    this.worker.postMessage({ type: 'config', body: on });
   }
 
   /** Take the latest result (each result is returned once). */

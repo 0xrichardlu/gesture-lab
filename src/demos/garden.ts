@@ -10,7 +10,7 @@ import { LEAF_SHAPES, leafGeometry, leafMaterial, leafShadowMaterial, stemMateri
  */
 
 const MAXP = 900;          // max path points per vine
-const MAX_VINES = 6;
+const MAX_VINES = 14;
 const GROW_SPEED = 2.2;    // world units per second
 const VINE_W = 0.062;
 
@@ -47,6 +47,8 @@ export function garden(): Demo {
   const pen = new THREE.Vector2();
   let target = 0.5;
   const clearHold = new Hold(500);
+  const haloHold = new Hold(1000);
+  let haloAt = -10;
   let leafGeos: THREE.BufferGeometry[][] = [], tendrilGeos: THREE.BufferGeometry[] = [], stemGeo!: THREE.PlaneGeometry;
   let acrossAttr!: THREE.BufferAttribute;
   let assets!: FlowerAssets;
@@ -380,6 +382,42 @@ export function garden(): Demo {
     pollenGeo.attributes.aA.needsUpdate = true;
   }
 
+  /**
+   * "Living halo": vines crawl up along the person's outline, from the shoulders over the head.
+   * Each path is traced on the segmentation mask, pushed a little outwards (so they don't all overlap),
+   * then fed through the normal vine machinery, so leaves, tendrils and flowers come for free.
+   */
+  function growHalo() {
+    const { stage } = ctx;
+    const body = stage.body;
+    if (!body.present || time - haloAt < 3) return;
+    haloAt = time;
+    const { y0, y1 } = body.bbox;
+    const heights = [0.92, 0.78, 0.62, 0.48];
+    for (const side of [0, 1]) {
+      heights.forEach((h, j) => {
+        const y = Math.min(0.97, y0 + (y1 - y0) * h);
+        const e = body.edgesAt(y);
+        if (e.length < 2) return;
+        const start = side === 0 ? e[0] : e[e.length - 1];
+        const pts = body.trace(start, { x: 0, y: -1 }, 34 + j * 10 + Math.floor(Math.random() * 8));
+        if (pts.length < 6) return;
+        // Push outwards, away from the body's centre line, by a different distance per vine
+        const off = 0.012 + j * 0.016;
+        const world = pts.map((p, k) => {
+          const q = pts[Math.min(pts.length - 1, k + 1)], o = pts[Math.max(0, k - 1)];
+          let nx = -(q.y - o.y), ny = q.x - o.x;
+          const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+          if (nx * (p.x - body.centroid.x) + ny * (p.y - body.centroid.y) < 0) { nx = -nx; ny = -ny; }
+          return stage.toWorld(p.x + (nx * off) / body.aspect, p.y + ny * off);
+        });
+        const v = newVine(world[0].x, world[0].y);
+        for (const w of world.slice(1)) addPoint(v, w.x, w.y);
+        endStroke(v);
+      });
+    }
+  }
+
   function handleInput(hands: Hand[]) {
     const { stage } = ctx;
     const pointer = hands.find((h) => h.gesture === 'point');
@@ -406,10 +444,12 @@ export function garden(): Demo {
   return {
     get debug() { return { vines: vines.map((v) => ({ total: v.total, grown: v.grown, pts: v.cum.length, drawing: v.drawing, wilt: v.wilt })), cur: !!cur }; },
     title: 'Garden',
+    needsBody: true,
     guide: [
       ['Point a finger', 'a vine grows along your path'],
       ['Open your other hand', 'the flowers bloom'],
       ['Close it into a fist', 'they fold up'],
+      ['Hold both palms open', 'vines climb around you'],
       ['Hold a V sign', 'the garden wilts away'],
     ],
     init(c) {
@@ -424,7 +464,9 @@ export function garden(): Demo {
       const sun = new THREE.DirectionalLight(0xffffff, 1.6);
       sun.position.set(-4, 6, 7);
       scene.add(sun);
-      c.setHint('Point to grow a vine · open hand to bloom, fist to close · hold V (or C) to clear');
+      c.setHint('Point to grow a vine · open hand to bloom, fist to close · both palms open: vines climb around you · hold V (or C) to clear');
+      // Everything drawn before this renders behind you; pollen and the seed glow stay in front
+      c.stage.makeCutout(4);
 
       leafGeos = LEAF_SHAPES.map((shape) => [0, 1, 2].map((k) => leafGeometry(k * 2.3 + 0.7, shape)));
       tendrilGeos = [0.3, 1.4, 2.6, 3.2].map((k) => tendrilGeometry(k));
@@ -475,6 +517,7 @@ export function garden(): Demo {
       const hands = f.hands.slice(0, 2);
       if (clearHold.update(hands.some((h) => h.gesture === 'victory'), f.t)) vines.forEach((v) => wiltVine(v, 1.2));
       handleInput(hands);
+      if (haloHold.update(hands.length === 2 && hands.every((h) => h.gesture === 'open'), f.t)) growHalo();
       if (f.t - ambT > 0.4 && ctx.video.readyState >= 2) {
         ambT = f.t;
         ambCtx.drawImage(ctx.video, 0, 0, 4, 4);
