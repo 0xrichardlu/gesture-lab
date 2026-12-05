@@ -44,19 +44,8 @@ const lightFrag = /* glsl */ `
 varying float vB; varying vec3 vColor; varying float vBlur;
 void main(){
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  gl_FragColor = vec4(vColor * exp(-d * d * 4.5) * vB * (1.0 - vBlur * 0.6), 1.0);
-}`;
-// Background: the video lit by the ambient level plus the fireflies' light
-const bgFrag = /* glsl */ `
-uniform sampler2D uVideo, uLight; uniform vec2 uRes; uniform float uDim, uGain;
-varying vec2 vUv;
-void main(){
-  vec3 v = texture2D(uVideo, vUv).rgb;
-  vec3 l = texture2D(uLight, gl_FragCoord.xy / uRes).rgb;
-  // Warm the light a little and let it saturate softly, like a real small light source
-  vec3 lit = l * vec3(1.0, 0.9, 0.62) * uGain;
-  lit = lit / (1.0 + lit * 0.6);
-  gl_FragColor = vec4(v * (uDim + lit), 1.0);
+  // vB squared: only fireflies that are actually flashing light up the room, so the scene doesn't turn into an even grey wash
+  gl_FragColor = vec4(vColor * exp(-d * d * 5.0) * vB * vB * (1.0 - vBlur * 0.6), 1.0);
 }`;
 const glowFrag = /* glsl */ `
 uniform float uI; varying vec2 vUv;
@@ -90,7 +79,6 @@ export function fireflies(): Demo {
   const lightScene = new THREE.Scene();
   let lightRT!: THREE.WebGLRenderTarget;
   let lightGlow!: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
-  let bgMat!: THREE.ShaderMaterial;
   const perches = new Map<string, Int16Array>();
   const openSince = new Map<string, number>();
   const lastGesture = new Map<string, string>();
@@ -199,10 +187,10 @@ export function fireflies(): Demo {
     ],
     init(c) {
       ctx = c;
-      const scene = c.stage.newScene(0.2);
-      c.stage.bloom.strength = 0.8;
-      c.stage.bloom.radius = 0.8;
-      c.stage.bloom.threshold = 0.25;
+      const scene = c.stage.newScene(0.5);
+      c.stage.bloom.strength = 0.6;
+      c.stage.bloom.radius = 0.3; // a wide radius smears hundreds of dots into a grey fog
+      c.stage.bloom.threshold = 0.85; // only firefly cores glow; the lit room stays crisp
       c.setHint('Open palm to let them land · fist to scatter · point to lead · cup both hands for a lantern');
 
       const hw = c.stage.worldW / 2, hh = c.stage.worldH / 2;
@@ -252,15 +240,9 @@ export function fireflies(): Demo {
         transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
       }));
       lightScene.add(lightGlow);
-      bgMat = new THREE.ShaderMaterial({
-        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: bgFrag, side: THREE.DoubleSide, toneMapped: false,
-        uniforms: {
-          uVideo: { value: c.stage.videoTex }, uLight: { value: lightRT.texture }, uRes: { value: new THREE.Vector2(1, 1) },
-          uDim: { value: Math.pow(0.2, 2.2) }, uGain: { value: 1.1 },
-        },
-      });
-      c.stage.bg.material = bgMat;
+      // The shared video background reads our light buffer, so the fireflies light up the real scene
+      c.stage.bgMat.uniforms.uLight.value = lightRT.texture;
+      c.stage.bgMat.uniforms.uGain.value = 1.2;
 
       glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -273,9 +255,8 @@ export function fireflies(): Demo {
         const dpr = c.stage.renderer.getPixelRatio();
         mat.uniforms.uSize.value = (c.stage.height * dpr) / 34;
         // The light buffer is 1/LIGHT_DIV of the drawing buffer; its points reach ~4x as far as the visible glow
-        lightMat.uniforms.uSize.value = ((c.stage.height * dpr) / 34 / LIGHT_DIV) * 3.6;
+        lightMat.uniforms.uSize.value = ((c.stage.height * dpr) / 34 / LIGHT_DIV) * 2.6;
         lightRT.setSize(Math.ceil((c.stage.width * dpr) / LIGHT_DIV), Math.ceil((c.stage.height * dpr) / LIGHT_DIV));
-        c.stage.renderer.getDrawingBufferSize(bgMat.uniforms.uRes.value);
       });
     },
 
@@ -409,7 +390,6 @@ export function fireflies(): Demo {
     dispose() {
       lightRT.dispose();
       lightScene.traverse((o) => { const m = o as THREE.Mesh; (m.material as THREE.Material | undefined)?.dispose(); });
-      bgMat.dispose();
     },
   };
 }

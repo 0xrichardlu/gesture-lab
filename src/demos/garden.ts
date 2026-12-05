@@ -414,7 +414,7 @@ export function garden(): Demo {
     ],
     init(c) {
       ctx = c;
-      scene = c.stage.newScene(0.3);
+      scene = c.stage.newScene(0.8);
       c.stage.bloom.strength = 0.35;
       c.stage.bloom.radius = 0.5;
       c.stage.bloom.threshold = 1.0; // only pollen glows, not the flowers

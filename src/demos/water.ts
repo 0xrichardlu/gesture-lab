@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TIPS, type Frame, type Hand } from '../core/gestures';
 import type { Demo, DemoCtx } from './types';
+import { CLARITY_GLSL } from '../core/stage';
 
 /**
  * Water: a 2D wave equation solved on the GPU; the normals of the height field refract the
@@ -81,6 +82,7 @@ uniform float uTime, uSlope, uRefr, uSpec, uAspect, uSat;
 uniform vec3 uTint;
 varying vec2 vUv;
 ${NOISE}
+${CLARITY_GLSL}
 
 float H(vec2 uv){ return texture2D(uState, uv).r; }
 vec3 vid(vec2 uv){ return texture2D(uVideo, vec2(1.0 - uv.x, uv.y)).rgb; }   // mirrored
@@ -106,7 +108,7 @@ void main(){
   // Refraction with slight chromatic dispersion
   vec2 off = n.xy * uRefr + amb * 0.0035;
   float ab = clamp(length(n.xy) * 0.6, 0.0, 0.35);
-  vec3 col = vec3(vid(uv + off * (1.0 + ab)).r, vid(uv + off).g, vid(uv + off * (1.0 - ab)).b);
+  vec3 col = clarity(vec3(vid(uv + off * (1.0 + ab)).r, vid(uv + off).g, vid(uv + off * (1.0 - ab)).b));
 
   // Relief shading: slopes facing the light brighten, slopes facing away darken, like embossed glass
   vec3 L = normalize(vec3(-0.45, 0.55, 0.7));

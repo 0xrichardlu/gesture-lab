@@ -5,7 +5,7 @@ export function home(): Demo {
   return {
     title: '',
     init(c) {
-      c.stage.newScene(0.25);
+      c.stage.newScene(0.55);
       c.setHint('');
     },
     update() {},
