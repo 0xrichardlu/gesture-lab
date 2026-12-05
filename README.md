@@ -58,20 +58,20 @@ Your fingertip draws a vine that grows along the path, sprouting leaves, curling
 | Hold a V sign (or press `C`) | the garden wilts and the petals fall |
 
 ### Ink
-A real-time fluid simulation. Your fingertips drag coloured ink through water. It curls into eddies, keeps drifting after you stop and slowly fades. The ink darkens the picture the way real ink does in water, and the moving water bends the image slightly.
+A real-time fluid simulation. Your fingertips drag ink through water. It curls into eddies, slowly sinks in hanging plumes, and keeps drifting after you stop. The inks are real pigments: indigo, carmine, viridian and gamboge. They absorb light like pigments do, so they mix the way paint does (indigo and gamboge make a deep green), thin wisps stay vivid and dense cores go dark. Each hand has its own pair of inks and switches with every stroke.
 
 | Gesture | Effect |
 |---|---|
-| Sweep a finger | drag ink through the water (each hand has its own colour, slowly shifting) |
+| Sweep a finger | drag ink through the water (each new stroke switches to that hand's other ink) |
 | Push an open palm | stir everything into big swirls |
 | Pinch | drop a blob of ink; it sinks and rolls up into a mushroom plume |
 | Move your body | the water moves around you |
 | No hands for a few seconds | a slow current keeps the ink curling |
-| `1` `2` `3` | ink in water · smoke · light (glowing) |
+| `1` `2` `3` | ink in water · smoke (rises, lit from one side) · light (glowing) |
 | `Space` | clear |
 
 ### Sand
-Sweep a hand across yourself and that part of you crumbles into sand and blows away, leaving the room behind you visible. The grains carry your real colours. Make a fist and they fly back and you re-form.
+Sweep a hand across yourself and that part of you crumbles into sand and blows away, leaving the room behind you visible. Fresh breaks glow for a moment. The sand carries your real colours, in three kinds: fine dust that floats far, grains that streak, and flakes that tumble and glint. Make a fist and it spirals back; each piece of you locks back in, with a brief flash, when its sand arrives.
 
 | Gesture | Effect |
 |---|---|
@@ -104,14 +104,19 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 - **Body awareness** (`src/core/body.ts`). The worker also runs MediaPipe's selfie segmenter on a 256×144 copy of every other frame and sends back a 320×180 mask. On the GPU it becomes a temporally smoothed mask plus a "motion" field (where the silhouette just changed). A CPU copy is used for geometry: the centroid, the body width at each height and an outline tracer. A *person cutout* redraws you from the video with the same shader as the background, so anything rendered before it appears behind you.
 - **Ink** (`src/demos/ink.ts`). Stable fluids on the GPU:
   - The velocity grid is 256 wide; the dye grid is 640 wide.
-  - Each frame runs these passes: curl, vorticity confinement (puts back the small eddies numerical diffusion removes), divergence, 20 Jacobi pressure iterations, gradient subtraction, then semi-Lagrangian advection of velocity and dye.
+  - Each frame runs these passes: curl, vorticity confinement (puts back the small eddies numerical diffusion removes) plus buoyancy, divergence, 20 Jacobi pressure iterations, gradient subtraction, then advection.
+  - Velocity is advected semi-Lagrangian. The dye uses MacCormack advection (a forward and a backward step plus a clamped correction), so thin filaments stay sharp.
+  - The dye stores per-channel *absorbance*, not colour. Rendering is Beer–Lambert, `video × exp(−absorbance)`, so overlapping inks mix subtractively. The density gradient refracts the picture slightly and darkens filament edges.
+  - Ink is slightly heavier than water. That buoyancy makes falling plumes with fingered, mushroom-shaped tips appear by themselves.
   - Fingertips splat velocity and dye along line segments.
   - A pinch is two slightly unequal downward jets. An outward push would do nothing, because the pressure projection removes any divergence. The jets roll up into a vortex pair, the mushroom shape of a real ink drop.
 - **Sand** (`src/demos/sand.ts`):
   - A *clean plate* of the room is learned from every frame wherever the segmentation says you aren't, stored premultiplied with a "known" alpha.
   - Spots never seen are filled from the mip chain (push-pull): the shader takes the finest mip level that is mostly known.
   - A 160×90 erosion grid decides which parts of you are gone; there the plate is shown instead of you.
-  - Newly eroded cells emit grains coloured from the live video. The grains are blown by a wind field; on a fist they spring back to where they broke off while the grid heals in noisy order.
+  - The grid is upsampled with a cubic B-spline and thresholded against 4 octaves of noise. A band of per-grain random dissolve sits ahead of the break, so the edge disintegrates instead of being cut.
+  - Breaking cells emit dust, streaking grains and tumbling flakes, drawn as instanced quads and coloured from a 320×180 copy of the video at their exact spot. The air is curl noise (divergence-free), so the sand swirls without bunching up.
+  - On a fist, grains spiral home (a stiffening spring plus a decaying swirl). Each cell heals when its grains arrive.
 - **Finish.** A final pass rolls off highlights softly, then adds a slight vignette and fine film grain.
 - **Garden** (`src/demos/garden.ts`, `flower.ts`, `foliage.ts`):
   - Vines are dynamic ribbons, shaded in the fragment shader as if they were cylinders.
