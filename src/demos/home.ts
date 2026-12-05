@@ -98,7 +98,59 @@ const garden: Painter = (g, w, h, t) => {
   }
 };
 
-const PAINTERS: Record<string, Painter> = { water, fireflies, garden };
+/** Ink: coloured ink trails curling through water (layered translucent strokes along drifting curves). */
+const ink: Painter = (g, w, h, t) => {
+  g.fillStyle = '#0b0f12'; g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'lighter';
+  const inks = [[70, 110, 255], [255, 70, 130], [40, 210, 200]];
+  inks.forEach(([r, gg, b], k) => {
+    for (let layer = 0; layer < 14; layer++) {
+      const age = layer / 14;
+      g.strokeStyle = `rgba(${r},${gg},${b},${0.07 * (1 - age * 0.6)})`;
+      g.lineWidth = 3 + age * 16;
+      g.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const u = i / 40;
+        const x = (0.1 + u * 0.8) * w;
+        const curl = Math.sin(u * 9 + t * 0.6 + k * 2 + age * 2) * (0.08 + age * 0.12);
+        const y = (0.3 + k * 0.2 + Math.sin(u * 3 + t * 0.3 + k) * 0.08 + curl) * h;
+        if (i) g.lineTo(x + Math.cos(u * 13 + t + layer) * age * 8, y); else g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+  });
+  g.globalCompositeOperation = 'source-over';
+};
+
+/** Sand: a silhouette whose shoulder crumbles into drifting grains, then re-forms. */
+const sandGrains = Array.from({ length: 420 }, () => ({ a: Math.random(), b: Math.random(), s: Math.random() }));
+const sand: Painter = (g, w, h, t) => {
+  g.fillStyle = '#12110d'; g.fillRect(0, 0, w, h);
+  const T = (t % 6) / 6, gone = Math.min(1, T * 3) * (T < 0.75 ? 1 : Math.max(0, 1 - (T - 0.75) * 5));
+  // silhouette with the right shoulder cut away by a ragged front
+  g.save();
+  g.beginPath();
+  for (let i = 0; i <= 60; i++) {
+    const y = h * (0.15 + i / 60 * 0.85);
+    g.rect(w * 0.5 - w * 0.25, y, w * (0.5 - gone * 0.28 * Math.max(0, (i / 60 - 0.2)) - Math.sin(i * 1.7) * 0.01 * gone), h / 60 + 1);
+  }
+  g.clip();
+  g.fillStyle = '#2e3d4f';
+  g.beginPath(); g.ellipse(w * 0.5, h * 1.05, w * 0.25, h * 0.55, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#5c4a3e';
+  g.beginPath(); g.ellipse(w * 0.5, h * 0.33, w * 0.075, h * 0.2, 0, 0, Math.PI * 2); g.fill();
+  g.restore();
+  for (const p of sandGrains) {
+    const life = (T * 1.4 + p.s) % 1;
+    if (gone < 0.05) break;
+    const x = w * (0.62 + p.a * 0.1 + life * (0.3 + p.b * 0.3));
+    const y = h * (0.45 + p.b * 0.5 - life * 0.25 + Math.sin(life * 6 + p.a * 9) * 0.03);
+    g.fillStyle = p.s < 0.6 ? `rgba(150,180,215,${(1 - life) * gone})` : `rgba(235,190,140,${(1 - life) * gone})`;
+    g.fillRect(x, y, 1.6, 1.6);
+  }
+};
+
+const PAINTERS: Record<string, Painter> = { water, fireflies, garden, ink, sand };
 
 /** Animated thumbnails on the home cards (plain 2D canvas, only runs while the home page is visible). */
 export function startCardPreviews() {

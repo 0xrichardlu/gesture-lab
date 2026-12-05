@@ -1,12 +1,16 @@
 # Gesture Lab · Living Light
 
-Hand-gesture interactive visuals that run entirely in the browser. Point your webcam at yourself and play with water, fireflies and a living garden using only your hands.
+Hand-gesture interactive visuals that run entirely in the browser. Point your webcam at yourself and play with water, fireflies, a living garden, ink and sand using only your hands.
 
 **Live demo:** https://0xrichardlu.github.io/gesture-lab/ (needs a webcam; best in desktop Chrome or Edge)
 
 | Water | Fireflies | Garden |
 |---|---|---|
 | ![Water](docs/water.jpg) | ![Fireflies](docs/fireflies.jpg) | ![Garden](docs/garden.jpg) |
+
+| Ink | Sand |
+|---|---|
+| ![Ink](docs/ink.jpg) | ![Sand](docs/sand.jpg) |
 
 The idea behind every demo: **the effect should change the real camera image, not sit on top of it.** The water refracts your picture, the fireflies light up your hand and your room, and the plants are lit by the colors of your scene and cast shadows onto it.
 
@@ -53,6 +57,30 @@ Your fingertip draws a vine that grows along the path, sprouting leaves, curling
 | Hold both palms open for a second | vines climb up along your outline and bloom around you |
 | Hold a V sign (or press `C`) | the garden wilts and the petals fall |
 
+### Ink
+A real-time fluid simulation. Your fingertips drag coloured ink through water. It curls into eddies, keeps drifting after you stop and slowly fades. The ink darkens the picture the way real ink does in water, and the moving water bends the image slightly.
+
+| Gesture | Effect |
+|---|---|
+| Sweep a finger | drag ink through the water (each hand has its own colour, slowly shifting) |
+| Push an open palm | stir everything into big swirls |
+| Pinch | drop a blob of ink; it sinks and rolls up into a mushroom plume |
+| Move your body | the water moves around you |
+| No hands for a few seconds | a slow current keeps the ink curling |
+| `1` `2` `3` | ink in water · smoke · light (glowing) |
+| `Space` | clear |
+
+### Sand
+Sweep a hand across yourself and that part of you crumbles into sand and blows away, leaving the room behind you visible. The grains carry your real colours. Make a fist and they fly back and you re-form.
+
+| Gesture | Effect |
+|---|---|
+| Step aside for a second | it learns what the room behind you looks like |
+| Sweep an open palm across yourself | you crumble into sand along the sweep |
+| Make a fist (or press `Space`) | the sand flies back and you re-form |
+| Stand still | a few grains slip from your head and shoulders |
+| Wait | after about 10 s you come back by yourself |
+
 ### Global keys
 `D` shows the hand landmarks · `R` records the canvas to a `.webm` file · `Esc` goes back to the home page. Switch cameras from the drop-down in the top-right corner.
 
@@ -74,6 +102,16 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 - **Water** (`src/demos/water.ts`). Ping-pong half-float render targets hold the current and previous heights, updated as `next = (sum of 4 neighbours / 2 − previous) × damping`. Fingertips inject line segments, so fast strokes leave continuous wakes. The final pass shades the refracted video; only the specular highlights exceed 1.0 and reach the bloom pass.
 - **Fireflies** (`src/demos/fireflies.ts`). Boids plus Kuramoto phase coupling. A second render of the same points (bigger and softer, at ¼ resolution) becomes the light buffer, and the background shader computes `video × (ambient + light)`.
 - **Body awareness** (`src/core/body.ts`). The worker also runs MediaPipe's selfie segmenter on a 256×144 copy of every other frame and sends back a 320×180 mask. On the GPU it becomes a temporally smoothed mask plus a "motion" field (where the silhouette just changed). A CPU copy is used for geometry: the centroid, the body width at each height and an outline tracer. A *person cutout* redraws you from the video with the same shader as the background, so anything rendered before it appears behind you.
+- **Ink** (`src/demos/ink.ts`). Stable fluids on the GPU:
+  - The velocity grid is 256 wide; the dye grid is 640 wide.
+  - Each frame runs these passes: curl, vorticity confinement (puts back the small eddies numerical diffusion removes), divergence, 20 Jacobi pressure iterations, gradient subtraction, then semi-Lagrangian advection of velocity and dye.
+  - Fingertips splat velocity and dye along line segments.
+  - A pinch is two slightly unequal downward jets. An outward push would do nothing, because the pressure projection removes any divergence. The jets roll up into a vortex pair, the mushroom shape of a real ink drop.
+- **Sand** (`src/demos/sand.ts`):
+  - A *clean plate* of the room is learned from every frame wherever the segmentation says you aren't, stored premultiplied with a "known" alpha.
+  - Spots never seen are filled from the mip chain (push-pull): the shader takes the finest mip level that is mostly known.
+  - A 160×90 erosion grid decides which parts of you are gone; there the plate is shown instead of you.
+  - Newly eroded cells emit grains coloured from the live video. The grains are blown by a wind field; on a fist they spring back to where they broke off while the grid heals in noisy order.
 - **Finish.** A final pass rolls off highlights softly, then adds a slight vignette and fine film grain.
 - **Garden** (`src/demos/garden.ts`, `flower.ts`, `foliage.ts`):
   - Vines are dynamic ribbons, shaded in the fragment shader as if they were cylinders.
@@ -84,7 +122,7 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 src/
   main.ts            app shell: camera, worker, router, render loop
   core/              camera, hand + body worker, gesture tracker, body field, Three.js stage, recorder
-  demos/             water, fireflies, garden (+ flower, foliage), home
+  demos/             water, fireflies, garden (+ flower, foliage), ink, sand, home
 ```
 
 ## Privacy

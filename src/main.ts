@@ -11,6 +11,8 @@ const routes: Record<string, () => Promise<() => Demo>> = {
   water: () => import('./demos/water').then((m) => m.water),
   fireflies: () => import('./demos/fireflies').then((m) => m.fireflies),
   garden: () => import('./demos/garden').then((m) => m.garden),
+  ink: () => import('./demos/ink').then((m) => m.ink),
+  sand: () => import('./demos/sand').then((m) => m.sand),
 };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
