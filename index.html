@@ -31,7 +31,7 @@
       <option value="square">Square</option>
       <option value="tall">Vertical</option>
     </select>
-    <button id="rec" title="Record a 6-second clip (R)"><i></i>Rec</button>
+    <button id="rec" title="Record a clip of up to 30 s (R; press again to stop early)"><i></i>Rec</button>
     <span id="fps">-- fps</span>
     <select id="cam-select" title="Camera"></select>
   </header>
@@ -54,6 +54,7 @@
     </div>
     <div id="loading" hidden></div>
     <div id="countdown" hidden></div>
+    <pre id="perf" hidden></pre>
     <div id="legend">Drag = pointing finger · Click = pinch · Right-drag = open palm · Hold <kbd>F</kbd> = fist</div>
     <div id="share" hidden>
       <div class="sheet">

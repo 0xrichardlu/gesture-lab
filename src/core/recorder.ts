@@ -20,7 +20,7 @@ export class Recorder {
   /** Horizontal centre of the crop (0..1, screen coords); set from the person's position. */
   focusX = 0.5;
   /** Seconds per clip (0 = until stopped). */
-  duration = 6;
+  duration = 30;
   get active() { return !!this.rec; }
   /** 0..1 progress of the current clip. */
   get progress() { return this.rec && this.duration ? Math.min(1, (performance.now() - this.started) / 1000 / this.duration) : 0; }
@@ -75,7 +75,7 @@ export class Recorder {
     if (this.rec) return;
     this.framing = framing;
     const mime = Recorder.mime();
-    this.rec = new MediaRecorder(this.canvas.captureStream(30), { mimeType: mime || undefined, videoBitsPerSecond: 10e6 });
+    this.rec = new MediaRecorder(this.canvas.captureStream(30), { mimeType: mime || undefined, videoBitsPerSecond: 8e6 });
     this.capture(); // size the canvas before the first frame is encoded
     this.started = performance.now();
     this.chunks = [];

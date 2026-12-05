@@ -37,7 +37,7 @@ class OneEuro {
   private x?: number;
   private dx = 0;
   private t = 0;
-  constructor(private minCutoff = 2.2, private beta = 12, private dCutoff = 1) {} // tuned for low latency
+  constructor(private minCutoff = 4, private beta = 12, private dCutoff = 1) {} // tuned for low latency (display is synced to tracking, so less smoothing is needed)
   private static alpha(cutoff: number, dt: number) {
     const tau = 1 / (2 * Math.PI * cutoff);
     return 1 / (1 + tau / dt);
@@ -67,6 +67,8 @@ export class GestureTracker {
 
   private last: Hand[] = [];
   private lastT = 0;
+  /** Recent results by capture time, for interpolation at the (slightly delayed) display time. */
+  private history: { t: number; hands: Hand[] }[] = [];
 
   update(res: Pick<HandLandmarkerResult, 'landmarks' | 'handedness'> | undefined, t: number): Hand[] {
     if (!res) return [];
@@ -99,7 +101,31 @@ export class GestureTracker {
     for (const tr of this.tracks.values()) if (tr.seen !== t) tr.prev = undefined; // hands missing this frame restart their velocity
     this.last = hands;
     this.lastT = t;
+    this.history.push({ t, hands });
+    if (this.history.length > 8) this.history.shift();
     return hands;
+  }
+
+  /**
+   * Hands as they were at capture time t (seconds): interpolated between the two results around t.
+   * The picture on screen is shown from the same moment, so effects sit exactly on the hand.
+   * Past the newest result this falls back to short extrapolation.
+   */
+  handsAt(t: number): Hand[] {
+    const H = this.history;
+    if (!H.length) return [];
+    let i = H.length - 1;
+    if (t >= H[i].t) return this.extrapolate(t);
+    while (i > 0 && H[i - 1].t > t) i--;
+    if (i === 0) return H[0].hands;
+    const a = H[i - 1], b = H[i];
+    const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
+    const mix = (p: Pt, q: Pt): Pt => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k, z: p.z + (q.z - p.z) * k });
+    return b.hands.map((hb) => {
+      const ha = a.hands.find((h) => h.id === hb.id);
+      if (!ha) return hb;
+      return { ...hb, lm: hb.lm.map((q, j) => mix(ha.lm[j], q)), palm: mix(ha.palm, hb.palm), pinchPt: mix(ha.pinchPt, hb.pinchPt), scale: ha.scale + (hb.scale - ha.scale) * k };
+    });
   }
 
   /** Hands at render time t: extrapolated from the last velocity (at most 40 ms) so visuals keep up with the hand. */

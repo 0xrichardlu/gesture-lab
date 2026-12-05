@@ -16,7 +16,7 @@ import { drawCritter, newCritter, stepCritter, type Critter, type Kind } from '.
 
 const K = 1.2;            // shadow magnification (how far the wall is behind you)
 const LIGHT_Y = 1.25;     // light position below the frame, in frame heights
-const HOLD = 0.6;         // seconds a pose is held before the shadow comes alive
+const HOLD = 0.35;        // seconds a pose is held before the shadow comes alive
 const CW = 640;           // shadow canvas width
 
 const quadVert = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;

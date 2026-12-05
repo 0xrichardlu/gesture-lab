@@ -7,53 +7,57 @@ export interface HandResult {
   ts: number; // capture time, performance.now()
   landmarks: HandLandmarkerResult['landmarks'];
   handedness: HandLandmarkerResult['handedness'];
-  ms: number; // total inference time (hands + segmentation)
-  segMs: number; // segmentation time
-  mask?: MaskData; // person silhouette, when the demo asked for it
+  ms: number; // inference time
 }
+export interface SegResult { ts: number; mask?: MaskData; ms: number }
 
-/** Main-thread side: sends a downscaled video frame to the worker, one at a time (skips while busy). */
-export class HandWorker {
+/** One vision worker: one frame in flight at a time; results are taken once. */
+class Channel<R> {
   busy = false;
-  delegate = '';
-  private latest: HandResult | null = null;
-  private worker: Worker;
+  latest: R | null = null;
+  readonly worker: Worker;
+  constructor(url: URL) { this.worker = new Worker(url, { type: 'module' }); }
 
-  private constructor() {
-    this.worker = new Worker(new URL('./trackWorker.ts', import.meta.url), { type: 'module' });
-  }
-
-  static create(delegate: 'GPU' | 'CPU') {
-    const hw = new HandWorker();
-    return new Promise<HandWorker>((resolve, reject) => {
-      hw.worker.onmessage = (e) => {
+  init(delegate: 'GPU' | 'CPU') {
+    return new Promise<string>((resolve, reject) => {
+      this.worker.onmessage = (e) => {
         const m = e.data;
-        if (m.type === 'ready') { hw.delegate = m.delegate; resolve(hw); }
+        if (m.type === 'ready') resolve(m.delegate ?? '');
         else if (m.type === 'error') reject(new Error(m.message));
-        else if (m.type === 'result') { hw.latest = m; hw.busy = false; }
+        else if (m.type === 'result') { this.latest = m; this.busy = false; }
       };
       // The worker lives under /assets/ after a build, so hand it an absolute base URL.
-      hw.worker.postMessage({ type: 'init', base: new URL(BASE, location.href).href, delegate });
+      this.worker.postMessage({ type: 'init', base: new URL(BASE, location.href).href, delegate });
     });
   }
 
-  send(video: HTMLVideoElement, w: number, h: number, ts: number) {
-    if (this.busy) return;
+  send(src: CanvasImageSource & ImageBitmapSource, w: number, h: number, ts: number) {
+    if (this.busy) return false;
     this.busy = true;
-    createImageBitmap(video, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' })
+    createImageBitmap(src, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' })
       .then((bmp) => this.worker.postMessage({ type: 'frame', bmp, ts }, [bmp]))
       .catch(() => (this.busy = false));
+    return true;
   }
 
-  /** Ask the worker to also run person segmentation (only demos that use the body need it). */
-  setBody(on: boolean) {
-    this.worker.postMessage({ type: 'config', body: on });
-  }
+  take() { const r = this.latest; this.latest = null; return r; }
+}
 
-  /** Take the latest result (each result is returned once). */
-  take() {
-    const r = this.latest;
-    this.latest = null;
-    return r;
+/** Hand tracking and person segmentation, each in its own worker so neither waits for the other. */
+export class Tracker {
+  readonly hands = new Channel<HandResult>(new URL('./handWorker.ts', import.meta.url));
+  readonly seg = new Channel<SegResult>(new URL('./segWorker.ts', import.meta.url));
+  delegate = '';
+  segOk = false;
+
+  static async create(delegate: 'GPU' | 'CPU') {
+    const t = new Tracker();
+    const [d, ok] = await Promise.all([
+      t.hands.init(delegate),
+      t.seg.init('CPU').then(() => true, (e) => { console.warn('[seg] unavailable', e); return false; }),
+    ]);
+    t.delegate = d;
+    t.segOk = ok;
+    return t;
   }
 }

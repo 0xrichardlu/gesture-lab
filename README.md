@@ -14,7 +14,7 @@
 [![Gesture Lab](public/social.jpg)](https://0xrichardlu.github.io/gesture-lab/)
 
 ### ▶ [Try it in 5 seconds](https://0xrichardlu.github.io/gesture-lab/)
-Open the link, press **Start camera** and raise a hand. No webcam? Press **Use your mouse** and play with a painted stand-in. Press **Rec** for a 6-second clip (MP4, full, square or vertical) that you can share straight from the page.
+Open the link, press **Start camera** and raise a hand. No webcam? Press **Use your mouse** and play with a painted stand-in. Press **Rec** for a clip of up to 30 seconds (MP4, full, square or vertical; press again to stop early) that you can share straight from the page.
 
 Best in desktop Chrome or Edge; works on recent phones too.
 
@@ -109,7 +109,7 @@ A campfire below the frame lights the room, and your hands and body throw shadow
 | `1` `2` `3` | call a rabbit, a dog or a bird · `Space` clears them |
 
 ### Global keys
-`R` records a 6-second clip (3-2-1 countdown first; choose Full / Square / Vertical next to the button) · `D` shows the hand landmarks · `Esc` goes back to the home page. Switch cameras from the drop-down in the top-right corner.
+`R` records a clip of up to 30 s (3-2-1 countdown first, `R` again stops early; choose Full / Square / Vertical next to the button) · `D` shows the hand landmarks · `Esc` goes back to the home page. Switch cameras from the drop-down in the top-right corner.
 
 ### Links
 Each demo has its own link, including its mode, e.g. [`#/ink?mode=3`](https://0xrichardlu.github.io/gesture-lab/#/ink?mode=3) opens Ink in light mode. Add `?synthetic=1` to run without a camera (mouse or touch as the hand).

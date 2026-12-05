@@ -13,7 +13,7 @@
 [![Gesture Lab](public/social.jpg)](https://0xrichardlu.github.io/gesture-lab/)
 
 ### ▶ [5 秒上手](https://0xrichardlu.github.io/gesture-lab/)
-打开链接，点 **Start camera**，举起手就行。没有摄像头？点 **Use your mouse**，用鼠标（手机上用手指）代替手，对着一个画出来的“替身”玩。点 **Rec** 录一段 6 秒短视频（MP4，可选全幅 / 方形 / 竖屏），在页面里直接下载或分享。
+打开链接，点 **Start camera**，举起手就行。没有摄像头？点 **Use your mouse**，用鼠标（手机上用手指）代替手，对着一个画出来的“替身”玩。点 **Rec** 录一段最长 30 秒的短视频（再按一次提前结束）（MP4，可选全幅 / 方形 / 竖屏），在页面里直接下载或分享。
 
 推荐桌面版 Chrome / Edge；较新的手机也能跑。
 
@@ -54,7 +54,7 @@ GPU 上解二维波动方程，用水面法线折射实时画面，带色散、�
 比 V 字 = 兔子（两根手指是耳朵）· 手侧过来、四指并拢、拇指竖起 = 狗（放下小指张嘴）· 双手张开、手腕相靠 = 鸟 · `1` `2` `3` 直接召唤兔子 / 狗 / 鸟，`空格` 清空
 
 ### 全局按键与链接
-`R` 录 6 秒短视频（先 3-2-1 倒计时）· `D` 显示手部关键点 · `Esc` 回首页。每个作品有独立链接，包括模式，例如 [`#/ink?mode=3`](https://0xrichardlu.github.io/gesture-lab/#/ink?mode=3)。链接加 `?synthetic=1` 不用摄像头即可运行。
+`R` 录最长 30 秒短视频（先 3-2-1 倒计时，再按 `R` 提前结束）· `D` 显示手部关键点 · `Esc` 回首页。每个作品有独立链接，包括模式，例如 [`#/ink?mode=3`](https://0xrichardlu.github.io/gesture-lab/#/ink?mode=3)。链接加 `?synthetic=1` 不用摄像头即可运行。
 
 | 鼠标 | 触屏 | 对应手势 |
 |---|---|---|

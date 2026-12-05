@@ -6,8 +6,8 @@ function getStream(deviceId?: string) {
     video: {
       deviceId: deviceId ? { exact: deviceId } : undefined,
       facingMode: deviceId ? undefined : 'user', // phones: the selfie camera
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
+      width: { ideal: 1280 },
+      height: { ideal: 720 }, // 720p: most webcams reach 60 fps only at or below it, and it halves upload cost
       frameRate: { ideal: 60 },
     },
   });
@@ -38,3 +38,4 @@ export async function openCamera(video: HTMLVideoElement, chosen?: string) {
   const s = stream.getVideoTracks()[0].getSettings();
   return { deviceId: s.deviceId ?? '', cams, width: video.videoWidth, height: video.videoHeight, fps: s.frameRate };
 }
+

@@ -176,7 +176,7 @@ export function sand(): Demo {
   function readColours() {
     if (lastSpawnRead === time) return;
     lastSpawnRead = time;
-    const src = ctx.stage.videoTex.image as CanvasImageSource & { videoWidth?: number; width?: number };
+    const src = ctx.video; // the raw camera frame (the GPU picture is a render target)
     try {
       // Mirror horizontally so the grid matches the screen
       colCtx.setTransform(-1, 0, 0, 1, CW, 0);

@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { BodyField } from './body';
+import { FrameRing } from './frames';
 
 const CAM_Z = 10;
 const BG_Z = -30;
@@ -92,7 +93,9 @@ export class Stage {
   readonly bloom: UnrealBloomPass;
   readonly hudCanvas: HTMLCanvasElement;
   readonly hud: CanvasRenderingContext2D;
-  readonly videoTex: THREE.VideoTexture;
+  /** The camera picture every effect samples: denoised, exposure-corrected and in sync with hand tracking. */
+  readonly videoTex: THREE.Texture;
+  readonly frames: FrameRing;
   /** Person silhouette from segmentation (enabled per demo). */
   readonly body: BodyField;
   readonly finish: ShaderPass;
@@ -122,8 +125,8 @@ export class Stage {
     this.camera = new THREE.PerspectiveCamera(50, aspect, 0.1, 100);
     this.camera.position.z = CAM_Z;
 
-    this.videoTex = new THREE.VideoTexture(video);
-    this.videoTex.colorSpace = THREE.SRGBColorSpace;
+    this.frames = new FrameRing(this.renderer, video);
+    this.videoTex = this.frames.texture;
     this.body = new BodyField(this.renderer);
     this.body.aspect = aspect;
 

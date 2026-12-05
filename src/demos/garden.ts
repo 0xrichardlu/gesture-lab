@@ -65,8 +65,8 @@ export function garden(): Demo {
   let drawId: string | null = null;
   const pen = new THREE.Vector2();
   let target = 0.5;
-  const clearHold = new Hold(500);
-  const haloHold = new Hold(1000);
+  const clearHold = new Hold(300);
+  const haloHold = new Hold(700);
   let haloAt = -10;
   /** Halo vines waiting for their start time, so the halo climbs in a ripple rather than all at once */
   let pendingHalo: { at: number; pts: THREE.Vector3[]; speedK: number }[] = [];
