@@ -3,7 +3,7 @@ import { HandWorker } from './core/tracker';
 import { GestureTracker, type Frame, type Hand } from './core/gestures';
 import { Stage } from './core/stage';
 import { Recorder, type Clip, type Framing } from './core/recorder';
-import { SyntheticCamera, PointerHands, walkIn } from './core/synthetic';
+import { SyntheticCamera, PointerHands, walkIn, makeHand } from './core/synthetic';
 import { drawDebug } from './core/draw';
 import type { Demo, DemoCtx } from './demos/types';
 import { home, buildCards, startCardPreviews } from './demos/home';
@@ -111,7 +111,7 @@ async function boot(source: Source) {
   const tick = (k: keyof typeof perf, t0: number) => (perf[k] = perf[k] * 0.9 + (performance.now() - t0) * 0.1);
   // Console debugging: __lab.perf, __lab.hands, and __lab.fakeHands to inject scripted hands.
   // __lab.fakeBody = true replaces the segmentation mask with a synthetic moving silhouette.
-  const lab = { get hands() { return lastHands; }, get demo() { return demo; }, stage, perf, pointer, recorder: null as Recorder | null, fakeHands: null as Hand[] | null, fakeBody: !!syn };
+  const lab = { get hands() { return lastHands; }, get demo() { return demo; }, stage, perf, pointer, makeHand, recorder: null as Recorder | null, fakeHands: null as Hand[] | null, fakeBody: !!syn };
   Object.assign(window, { __lab: lab });
   setLoading(null);
 

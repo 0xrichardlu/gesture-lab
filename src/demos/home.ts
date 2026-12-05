@@ -1,5 +1,6 @@
 import type { Demo } from './types';
 import { EFFECTS } from '../effects';
+import { drawCritter, newCritter } from './critters';
 
 /** Home page background: just the dimmed live camera. */
 export function home(): Demo {
@@ -151,6 +152,26 @@ const sand: Painter = (g, w, h, t) => {
   }
 };
 
+/** Shadows: firelight on a wall, a shadow rabbit hopping across with a glinting eye. */
+const bunny = newCritter('rabbit', 0, 0, 1, 1);
+bunny.pause = 0;
+const shadowsP: Painter = (g, w, h, t) => {
+  const fl = 0.9 + 0.06 * Math.sin(t * 7.3) + 0.04 * Math.sin(t * 13.1);
+  const bg = g.createRadialGradient(w * 0.5, h * 1.25, 0, w * 0.5, h * 1.25, h * 1.6);
+  bg.addColorStop(0, `rgba(240,150,70,${fl})`); bg.addColorStop(0.55, '#5a2f17'); bg.addColorStop(1, '#120c0a');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  const span = w + h;
+  bunny.x = ((t * h * 0.45) % span) - h * 0.5;
+  bunny.y = h * 0.6;
+  bunny.s = h * 0.42;
+  bunny.phase = t * 1.9;
+  bunny.t = t;
+  g.fillStyle = 'rgba(14,9,8,0.9)';
+  const e = drawCritter(g, bunny);
+  g.fillStyle = '#ffd28a';
+  g.beginPath(); g.arc(e.x, e.y, Math.max(1.2, e.r), 0, Math.PI * 2); g.fill();
+};
+
 /** Default preview for effects without their own painter: a slow drifting glow. */
 const glow: Painter = (g, w, h, t) => {
   g.fillStyle = '#080a09'; g.fillRect(0, 0, w, h);
@@ -162,7 +183,7 @@ const glow: Painter = (g, w, h, t) => {
   }
 };
 
-const PAINTERS: Record<string, Painter> = { water, fireflies, garden, ink, sand };
+const PAINTERS: Record<string, Painter> = { water, fireflies, garden, ink, sand, shadows: shadowsP };
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI'];
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);

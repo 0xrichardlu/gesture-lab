@@ -46,6 +46,11 @@ export const EFFECTS: EffectEntry[] = [
     load: () => import('./demos/sand').then((m) => m.sand),
   },
   {
+    id: 'shadows', title: 'Shadows',
+    blurb: 'Firelight throws your shadow on the wall. Make a rabbit, a dog or a bird with your hands; hold it and it wakes up.',
+    load: () => import('./demos/shadows').then((m) => m.shadows),
+  },
+  {
     id: 'template', title: 'Lens', hidden: true,
     blurb: 'The starter effect: fingertips leave a glassy trail that bends the picture.',
     load: () => import('./demos/_template').then((m) => m.template),

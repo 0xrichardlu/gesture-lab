@@ -2,7 +2,7 @@
 
 # Gesture Lab · Living Light
 
-**Play with water, fireflies, a living garden, ink and sand using only your hands.** Real-time hand and body tracking plus GPU simulations, entirely in your browser. Nothing is uploaded.
+**Play with water, fireflies, a living garden, ink, sand and shadow puppets using only your hands.** Real-time hand and body tracking plus GPU simulations, entirely in your browser. Nothing is uploaded.
 
 <p>
   <a href="https://0xrichardlu.github.io/gesture-lab/"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-open%20in%20browser-e9d9a8?style=flat-square"></a>
@@ -22,9 +22,9 @@ Best in desktop Chrome or Edge; works on recent phones too.
 |---|---|---|
 | ![Water](docs/water.jpg) | ![Fireflies](docs/fireflies.jpg) | ![Garden](docs/garden.jpg) |
 
-| Ink | Sand |
-|---|---|
-| ![Ink](docs/ink.jpg) | ![Sand](docs/sand.jpg) |
+| Ink | Sand | Shadows |
+|---|---|---|
+| ![Ink](docs/ink.jpg) | ![Sand](docs/sand.jpg) | ![Shadows](docs/shadows.jpg) |
 
 The idea behind every demo: **the effect should change the real camera image, not sit on top of it.** The water refracts your picture, the fireflies light up your hand and your room, and the plants are lit by the colors of your scene and cast shadows onto it.
 
@@ -95,6 +95,19 @@ Sweep a hand across yourself and that part of you crumbles into sand and blows a
 | Stand still | a few grains slip from your head and shoulders |
 | Wait | after about 10 s you come back by yourself |
 
+### Shadows
+A campfire below the frame lights the room, and your hands and body throw shadows onto the wall behind you. The light flickers and sways, so the shadows tremble, and closer hands cast softer shadows. Make one of the classic hand-shadow animals and hold it: the shadow opens its eyes. Let go and it jumps off your hand and runs away across the wall, behind you, and flees from your hands.
+
+| Gesture | Effect |
+|---|---|
+| V sign (index and middle finger up) | a rabbit: the two fingers are its ears |
+| Hand sideways, fingers together, thumb up | a dog: lower your little finger to open its mouth |
+| Two open hands, wrists together | a bird: your fingers are the wings |
+| Hold the pose for a moment | the shadow opens its eyes |
+| Let go | it jumps off and hops, trots or flies away |
+| Chase it with a hand | it runs from you |
+| `1` `2` `3` | call a rabbit, a dog or a bird · `Space` clears them |
+
 ### Global keys
 `R` records a 6-second clip (3-2-1 countdown first; choose Full / Square / Vertical next to the button) · `D` shows the hand landmarks · `Esc` goes back to the home page. Switch cameras from the drop-down in the top-right corner.
 
@@ -127,7 +140,7 @@ npm run dev    # then open http://localhost:5173/?synthetic=1#/aurora
 
 | Effect | Author |
 |---|---|
-| Water, Fireflies, Garden, Ink, Sand | [@0xrichardlu](https://github.com/0xrichardlu) |
+| Water, Fireflies, Garden, Ink, Sand, Shadows | [@0xrichardlu](https://github.com/0xrichardlu) |
 | *yours here* | |
 
 ## Run locally
@@ -164,6 +177,7 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
   - The grid is upsampled with a cubic B-spline and thresholded against 4 octaves of noise. A band of per-grain random dissolve sits ahead of the break, so the edge disintegrates instead of being cut.
   - Breaking cells emit dust, streaking grains and tumbling flakes, drawn as instanced quads and coloured from a 320×180 copy of the video at their exact spot. The air is curl noise (divergence-free), so the sand swirls without bunching up.
   - On a fist, grains spiral home (a stiffening spring plus a decaying swirl). Each cell heals when its grains arrive.
+- **Shadows** (`src/demos/shadows.ts`, `critters.ts`). A point P casts onto the wall at L + (P − L) × K, with the light L below the frame. Hands are drawn crisply from their landmarks into a 2D shadow canvas (R = shadow, G = eyes, B = embers); the body's shadow is the segmentation mask sampled through the inverse projection. The shadow blocks only the warm fire light, so shadowed wall keeps a cool ambient tint, and it never falls on you. Poses are recognised from finger extension and hand orientation; free creatures are procedural silhouettes with gait cycles.
 - **Clips.** The recorder composites the WebGL and HUD canvases, crops to the chosen framing around the person, burns in a small watermark with the link, and records H.264 MP4 where the browser supports it (WebM otherwise).
 - **Adaptive quality.** If a demo can't hold about 40 fps, the render resolution steps down.
 - **Finish.** A final pass rolls off highlights softly, then adds a slight vignette and fine film grain.
@@ -178,7 +192,7 @@ src/
   core/              camera, hand + body worker, gesture tracker, body field, Three.js stage, recorder,
                      synthetic camera + pointer hands (no-camera mode)
   effects.ts         the effect registry: routes, home cards, smoke test
-  demos/             water, fireflies, garden (+ flower, foliage), ink, sand, home, _template (Lens)
+  demos/             water, fireflies, garden (+ flower, foliage), ink, sand, shadows (+ critters), home, _template (Lens)
 scripts/             new-effect scaffolder, smoke test, wasm copy
 ```
 
