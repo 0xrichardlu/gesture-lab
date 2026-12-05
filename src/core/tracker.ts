@@ -15,8 +15,7 @@ export interface SegResult { ts: number; mask?: MaskData; ms: number }
 class Channel<R> {
   busy = false;
   latest: R | null = null;
-  readonly worker: Worker;
-  constructor(url: URL) { this.worker = new Worker(url, { type: 'module' }); }
+  constructor(readonly worker: Worker) {}
 
   init(delegate: 'GPU' | 'CPU') {
     return new Promise<string>((resolve, reject) => {
@@ -26,6 +25,7 @@ class Channel<R> {
         else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'result') { this.latest = m; this.busy = false; }
       };
+      this.worker.onerror = (e) => reject(new Error('worker failed to load: ' + (e.message || 'unknown')));
       // The worker lives under /assets/ after a build, so hand it an absolute base URL.
       this.worker.postMessage({ type: 'init', base: new URL(BASE, location.href).href, delegate });
     });
@@ -45,8 +45,9 @@ class Channel<R> {
 
 /** Hand tracking and person segmentation, each in its own worker so neither waits for the other. */
 export class Tracker {
-  readonly hands = new Channel<HandResult>(new URL('./handWorker.ts', import.meta.url));
-  readonly seg = new Channel<SegResult>(new URL('./segWorker.ts', import.meta.url));
+  // Keep `new Worker(new URL(...))` literal: that is the pattern Vite looks for to bundle a worker.
+  readonly hands = new Channel<HandResult>(new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' }));
+  readonly seg = new Channel<SegResult>(new Worker(new URL('./segWorker.ts', import.meta.url), { type: 'module' }));
   delegate = '';
   segOk = false;
 

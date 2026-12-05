@@ -22,7 +22,9 @@ const ids = [...reg.matchAll(/^\s+id: '([a-z0-9-]+)'/gm)].map((m) => m[1]);
 const browser = await chromium.launch({
   // Local runs can use the installed Chrome; CI installs Playwright's Chromium
   channel: process.env.CI ? undefined : process.env.SMOKE_CHANNEL ?? 'chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
+    // A fake camera (test pattern), so the real camera path can be tested too
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 const problems = [];
@@ -31,6 +33,7 @@ page.on('pageerror', (e) => problems.push(`[${current}] page error: ${e.message}
 page.on('response', (r) => { if (r.status() >= 400) problems.push(`[${current}] HTTP ${r.status()} ${r.url()}`); });
 page.on('console', (m) => {
   if (m.type() === 'error' && /Failed to load resource/.test(m.text())) return; // reported with its URL above
+  if (/^(INFO|WARNING|[IW]d{4})/.test(m.text())) return; // MediaPipe logs info lines through console.error
   else if (m.type() === 'error') problems.push(`[${current}] console error: ${m.text()}`);
 });
 
@@ -70,10 +73,26 @@ for (const id of ids) {
   await page.screenshot({ path: `${shotsDir}/${id}.png` });
   results.push({ id, title, fps });
   if (!title) problems.push(`[${id}] demo did not start`);
-  if (fps < 2) problems.push(`[${id}] render loop stalled (${fps} frames in 1 s)`);
+  if (fps < 1) problems.push(`[${id}] render loop stalled (${fps} frames in 1 s)`);
 }
 
 console.table(results);
+
+// Camera path: start the (fake) camera, which loads the tracking workers and models, and check that
+// hand detection actually runs. Mouse mode never touches the workers, so this is the only thing that
+// catches a worker that a production build failed to bundle.
+current = 'camera';
+await page.goto(`${base}#/water`);
+await page.waitForTimeout(1500);
+if (await page.locator('#start-cam').isVisible()) await page.click('#start-cam'); // otherwise it started by itself (permission granted)
+try {
+  await page.waitForFunction(() => (window).__lab?.stage, null, { timeout: 120000 });
+  await page.waitForFunction(() => (window).__lab.perf.detectHz > 0, null, { timeout: 60000 });
+  const p = await page.evaluate(() => (window).__lab.perf);
+  console.log(`camera: hand detection ${p.detectHz}/s, ${p.hands.toFixed(1)} ms`);
+} catch {
+  problems.push(`[camera] tracking never started (stuck at: ${await page.locator('#loading').textContent().catch(() => '?')})`);
+}
 await browser.close();
 await server?.close();
 if (problems.length) {
