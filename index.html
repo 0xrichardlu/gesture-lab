@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Hand-gesture interactive visuals in the browser: water, fireflies and a living garden." />
+  <title>Gesture Lab — Living Light</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header id="bar">
+    <a href="#/" class="brand">GESTURE LAB</a>
+    <span id="demo-name"></span>
+    <span class="spacer"></span>
+    <span id="hint"></span>
+    <button id="rec" title="Record the canvas to a .webm file (R)">● Rec</button>
+    <span id="fps">-- fps</span>
+    <select id="cam-select" title="Camera"></select>
+  </header>
+  <main id="stage-wrap">
+    <div id="stage"></div>
+    <div id="guide" hidden></div>
+    <div id="home" hidden>
+      <h1>Living Light</h1>
+      <p class="sub">Play with water, light and plants using only your hands · <kbd>D</kbd> landmarks · <kbd>R</kbd> record · <kbd>Esc</kbd> back</p>
+      <div class="cards">
+        <a class="card feature" href="#/water"><canvas data-preview="water"></canvas><b>I</b><h2>Water</h2><p>Step inside the water. Fingers leave ripples on the surface; pinch to let a drop fall.</p></a>
+        <a class="card" href="#/fireflies"><canvas data-preview="fireflies"></canvas><b>II</b><h2>Fireflies</h2><p>Open your palm and wait for them to land. Make a fist and they scatter. Cup both hands to hold a lantern.</p></a>
+        <a class="card" href="#/garden"><canvas data-preview="garden"></canvas><b>III</b><h2>Garden</h2><p>Point a finger and a vine follows it. Open your hand and the flowers bloom; close it and they fold.</p></a>
+      </div>
+      <p class="foot">Everything runs locally in your browser. The camera feed never leaves your device.</p>
+    </div>
+    <div id="loading">Starting camera and hand tracking…</div>
+  </main>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

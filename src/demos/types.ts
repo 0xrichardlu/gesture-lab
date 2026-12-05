@@ -1,0 +1,19 @@
+import type { Stage } from '../core/stage';
+import type { Frame } from '../core/gestures';
+
+export interface DemoCtx {
+  stage: Stage;
+  hud: CanvasRenderingContext2D;
+  video: HTMLVideoElement;
+  setHint(text: string): void;
+}
+
+export interface Demo {
+  title: string;
+  /** Short gesture guide shown as an overlay when the demo opens. */
+  guide?: [gesture: string, effect: string][];
+  init(ctx: DemoCtx): void | Promise<void>;
+  update(f: Frame): void;
+  dispose?(): void;
+  onKey?(e: KeyboardEvent): void;
+}

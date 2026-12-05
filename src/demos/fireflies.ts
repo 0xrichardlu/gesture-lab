@@ -1,0 +1,415 @@
+import * as THREE from 'three';
+import type { Frame, Hand } from '../core/gestures';
+import type { Demo, DemoCtx } from './types';
+
+const N = 350;
+const FREE = 0, PERCHED = 1, LEADER = 2;
+/** Landmarks a firefly may land on: fingertips, knuckles, wrist */
+const SLOTS = [4, 8, 12, 16, 20, 3, 7, 11, 15, 19, 6, 10, 14, 18, 0];
+const LEADERS = 11;
+const LIGHT_DIV = 4; // the light buffer is rendered at 1/4 resolution
+
+/**
+ * Fireflies: a flock (boids) whose flashes slowly synchronize (Kuramoto coupling).
+ * Their glow is also rendered into a low-res light buffer that lights up the real video,
+ * so your hand and the room around them actually brighten.
+ */
+
+const vert = /* glsl */ `
+attribute float aBright; attribute float aSize; attribute vec3 aColor;
+uniform float uSize;
+varying float vB; varying vec3 vColor; varying float vBlur;
+void main(){
+  vB = aBright; vColor = aColor;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  // Depth of field: fireflies close to the camera become big soft discs
+  vBlur = smoothstep(0.8, 3.6, position.z);
+  gl_PointSize = uSize * aSize * (0.55 + 0.45 * min(aBright, 1.5)) * (10.0 / -mv.z) * (1.0 + vBlur * 1.6);
+  gl_Position = projectionMatrix * mv;
+}`;
+const frag = /* glsl */ `
+varying float vB; varying vec3 vColor; varying float vBlur;
+void main(){
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  // In focus: a hot core and a small halo. Out of focus: a flat disc with a slightly brighter rim (bokeh).
+  float core = exp(-d * d * mix(38.0, 2.5, vBlur));
+  float halo = exp(-d * d * 5.0) * 0.28 * (1.0 - vBlur);
+  float disc = smoothstep(1.0, 0.85, d) * (0.55 + 0.45 * smoothstep(0.5, 0.95, d)) * vBlur;
+  float k = mix(1.0, 0.3, vBlur);
+  vec3 c = vColor * (core * 1.8 * (1.0 - vBlur) + halo + disc) * vB * k + vec3(core * vB * vB * 0.35 * (1.0 - vBlur));
+  gl_FragColor = vec4(c * smoothstep(1.0, 0.75, d), 1.0);
+}`;
+// Light buffer: each firefly is a wide, soft gaussian of light
+const lightFrag = /* glsl */ `
+varying float vB; varying vec3 vColor; varying float vBlur;
+void main(){
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  gl_FragColor = vec4(vColor * exp(-d * d * 4.5) * vB * (1.0 - vBlur * 0.6), 1.0);
+}`;
+// Background: the video lit by the ambient level plus the fireflies' light
+const bgFrag = /* glsl */ `
+uniform sampler2D uVideo, uLight; uniform vec2 uRes; uniform float uDim, uGain;
+varying vec2 vUv;
+void main(){
+  vec3 v = texture2D(uVideo, vUv).rgb;
+  vec3 l = texture2D(uLight, gl_FragCoord.xy / uRes).rgb;
+  // Warm the light a little and let it saturate softly, like a real small light source
+  vec3 lit = l * vec3(1.0, 0.9, 0.62) * uGain;
+  lit = lit / (1.0 + lit * 0.6);
+  gl_FragColor = vec4(v * (uDim + lit), 1.0);
+}`;
+const glowFrag = /* glsl */ `
+uniform float uI; varying vec2 vUv;
+void main(){
+  float d = length(vUv - 0.5) * 2.0;
+  gl_FragColor = vec4(vec3(1.0, 0.78, 0.38) * exp(-d * d * 4.0) * uI, 1.0);
+}`;
+
+/** One flash per cycle: a quick rise, then a long warm exponential tail; dark the rest of the time. */
+function flash(p: number) {
+  if (p < 0.035) { const r = p / 0.035; return r * r; }
+  return Math.exp(-(p - 0.035) / 0.075);
+}
+
+export function fireflies(): Demo {
+  let ctx!: DemoCtx;
+  const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N);
+  const vx = new Float32Array(N), vy = new Float32Array(N);
+  const phase = new Float32Array(N), freq = new Float32Array(N), wander = new Float32Array(N);
+  const boost = new Float32Array(N), offX = new Float32Array(N), offY = new Float32Array(N);
+  const mode = new Uint8Array(N), slotOf = new Int16Array(N);
+  const handOf: (string | null)[] = new Array(N).fill(null);
+  // Neighbour sums (recomputed every frame)
+  const sx = new Float32Array(N), sy = new Float32Array(N), ax = new Float32Array(N), ay = new Float32Array(N);
+  const cx = new Float32Array(N), cy = new Float32Array(N), cnt = new Float32Array(N), kur = new Float32Array(N);
+
+  let geo!: THREE.BufferGeometry;
+  let pos!: Float32Array, bright!: Float32Array;
+  let glow!: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  let glowI = 0;
+  const lightScene = new THREE.Scene();
+  let lightRT!: THREE.WebGLRenderTarget;
+  let lightGlow!: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  let bgMat!: THREE.ShaderMaterial;
+  const perches = new Map<string, Int16Array>();
+  const openSince = new Map<string, number>();
+  const lastGesture = new Map<string, string>();
+  let trail: THREE.Vector3[] = [];
+  let leading = false;
+  const v = new THREE.Vector3();
+
+  const release = (i: number, kick = 0.6) => {
+    if (mode[i] === PERCHED && handOf[i]) {
+      const slots = perches.get(handOf[i]!);
+      if (slots && slotOf[i] >= 0) slots[slotOf[i]] = -1;
+    }
+    mode[i] = FREE;
+    handOf[i] = null;
+    slotOf[i] = -1;
+    const a = Math.random() * Math.PI * 2;
+    vx[i] += Math.cos(a) * kick;
+    vy[i] += Math.abs(Math.sin(a)) * kick;
+  };
+
+  function releaseHand(id: string) {
+    const slots = perches.get(id);
+    if (!slots) return;
+    for (const i of slots) if (i >= 0) release(i);
+    perches.delete(id);
+  }
+
+  function startle(p: THREE.Vector3) {
+    for (let i = 0; i < N; i++) {
+      const dx = px[i] - p.x, dy = py[i] - p.y, d = Math.hypot(dx, dy) + 0.01;
+      if (d > 5.5) continue;
+      if (mode[i] !== FREE) release(i, 0);
+      const k = (3.2 + Math.random() * 2) * (1 - d / 6);
+      vx[i] += (dx / d) * k;
+      vy[i] += (dy / d) * k;
+      phase[i] = Math.random() * 0.04; // startled fireflies all light up together
+      boost[i] = 0.6;
+    }
+  }
+
+  function updateHands(hands: Hand[], t: number, dt: number) {
+    const { stage } = ctx;
+    const present = new Set(hands.map((h) => h.id));
+    for (const id of [...perches.keys()]) if (!present.has(id)) releaseHand(id);
+
+    for (const h of hands) {
+      const prev = lastGesture.get(h.id);
+      lastGesture.set(h.id, h.gesture);
+      if (h.gesture === 'fist' && prev && prev !== 'fist') {
+        releaseHand(h.id);
+        startle(stage.toWorld(h.palm.x, h.palm.y));
+        continue;
+      }
+      const isOpen = h.openness > 0.65 && h.gesture !== 'point';
+      if (!isOpen) { openSince.delete(h.id); if (h.openness < 0.45) releaseHand(h.id); continue; }
+      if (!openSince.has(h.id)) openSince.set(h.id, t);
+      if (t - openSince.get(h.id)! < 0.35) continue;
+      // Once the palm has been open for a moment, fireflies come and land on it one by one
+      let slots = perches.get(h.id);
+      if (!slots) { slots = new Int16Array(21).fill(-1); perches.set(h.id, slots); }
+      if (Math.random() < dt * 5) {
+        const empty = SLOTS.filter((s) => slots![s] < 0);
+        if (empty.length) {
+          const s = empty[(Math.random() * empty.length) | 0];
+          stage.toWorld(h.lm[s].x, h.lm[s].y, v);
+          let best = -1, bd = 4.5;
+          for (let i = 0; i < N; i++) {
+            if (mode[i] !== FREE) continue;
+            const d = Math.hypot(px[i] - v.x, py[i] - v.y);
+            if (d < bd) { bd = d; best = i; }
+          }
+          if (best >= 0) {
+            mode[best] = PERCHED; handOf[best] = h.id; slotOf[best] = s; slots[s] = best;
+            offX[best] = (Math.random() - 0.5) * 0.08; offY[best] = (Math.random() - 0.5) * 0.08;
+          }
+        }
+      }
+    }
+
+    // Pointing: a small group follows the fingertip
+    const pointer = hands.find((h) => h.gesture === 'point');
+    if (pointer) {
+      trail.unshift(stage.toWorld(pointer.lm[8].x, pointer.lm[8].y));
+      if (trail.length > LEADERS * 5 + 1) trail.pop();
+      if (!leading) {
+        leading = true;
+        const tip = trail[0];
+        const order = [...Array(N).keys()].filter((i) => mode[i] === FREE)
+          .sort((a, b) => Math.hypot(px[a] - tip.x, py[a] - tip.y) - Math.hypot(px[b] - tip.x, py[b] - tip.y));
+        order.slice(0, LEADERS).forEach((i, k) => { mode[i] = LEADER; slotOf[i] = k; });
+      }
+    } else if (leading) {
+      leading = false;
+      trail = [];
+      for (let i = 0; i < N; i++) if (mode[i] === LEADER) release(i, 0.3);
+    }
+  }
+
+  return {
+    title: 'Fireflies',
+    guide: [
+      ['Open palm, keep still', 'they come and land on it'],
+      ['Make a fist', 'they scatter'],
+      ['Point', 'a few follow your fingertip'],
+      ['Cup both hands', 'they gather into a lantern'],
+    ],
+    init(c) {
+      ctx = c;
+      const scene = c.stage.newScene(0.2);
+      c.stage.bloom.strength = 0.8;
+      c.stage.bloom.radius = 0.8;
+      c.stage.bloom.threshold = 0.25;
+      c.setHint('Open palm to let them land · fist to scatter · point to lead · cup both hands for a lantern');
+
+      const hw = c.stage.worldW / 2, hh = c.stage.worldH / 2;
+      pos = new Float32Array(N * 3);
+      bright = new Float32Array(N);
+      const sizes = new Float32Array(N), colors = new Float32Array(N * 3);
+      const green = new THREE.Color('#d8ff7a'), amber = new THREE.Color('#ffb347'), col = new THREE.Color();
+      for (let i = 0; i < N; i++) {
+        px[i] = (Math.random() * 2 - 1) * hw;
+        py[i] = (Math.random() * 2 - 1) * hh;
+        // Most fly near the hand plane; a few drift close to the lens and turn into bokeh
+        pz[i] = Math.random() < 0.12 ? 1.4 + Math.random() * 2.4 : -1.8 + Math.random() * 2.4;
+        const a = Math.random() * Math.PI * 2;
+        vx[i] = Math.cos(a) * 0.5; vy[i] = Math.sin(a) * 0.5;
+        phase[i] = Math.random();
+        freq[i] = 0.42 + (Math.random() - 0.5) * 0.14;
+        wander[i] = Math.random() * Math.PI * 2;
+        slotOf[i] = -1;
+        sizes[i] = 0.8 + Math.random() * 0.6;
+        col.copy(green).lerp(amber, Math.pow(Math.random(), 2) * 0.7).toArray(colors, i * 3);
+      }
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute('aBright', new THREE.BufferAttribute(bright, 1).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+      geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: vert, fragmentShader: frag, uniforms: { uSize: { value: 20 } },
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      scene.add(pts);
+
+      // Light pass: same points, much larger and softer, rendered into a low-res buffer
+      lightRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+      const lightMat = new THREE.ShaderMaterial({
+        vertexShader: vert, fragmentShader: lightFrag, uniforms: { uSize: { value: 20 } },
+        transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+      });
+      const lightPts = new THREE.Points(geo, lightMat);
+      lightPts.frustumCulled = false;
+      lightScene.add(lightPts);
+      lightGlow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: glowFrag, uniforms: { uI: { value: 0 } },
+        transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+      }));
+      lightScene.add(lightGlow);
+      bgMat = new THREE.ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: bgFrag, side: THREE.DoubleSide, toneMapped: false,
+        uniforms: {
+          uVideo: { value: c.stage.videoTex }, uLight: { value: lightRT.texture }, uRes: { value: new THREE.Vector2(1, 1) },
+          uDim: { value: Math.pow(0.2, 2.2) }, uGain: { value: 1.1 },
+        },
+      });
+      c.stage.bg.material = bgMat;
+
+      glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: glowFrag, uniforms: { uI: { value: 0 } },
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      glow.visible = false;
+      scene.add(glow);
+      c.stage.onResize(() => {
+        const dpr = c.stage.renderer.getPixelRatio();
+        mat.uniforms.uSize.value = (c.stage.height * dpr) / 34;
+        // The light buffer is 1/LIGHT_DIV of the drawing buffer; its points reach ~4x as far as the visible glow
+        lightMat.uniforms.uSize.value = ((c.stage.height * dpr) / 34 / LIGHT_DIV) * 3.6;
+        lightRT.setSize(Math.ceil((c.stage.width * dpr) / LIGHT_DIV), Math.ceil((c.stage.height * dpr) / LIGHT_DIV));
+        c.stage.renderer.getDrawingBufferSize(bgMat.uniforms.uRes.value);
+      });
+    },
+
+    update(f: Frame) {
+      const { stage } = ctx;
+      const dt = Math.min(f.dt, 0.05);
+      const hands = f.hands.slice(0, 2);
+      updateHands(hands, f.t, dt);
+      const hw = stage.worldW / 2, hh = stage.worldH / 2;
+
+      // Cupped hands: both palms open and close together -> lantern
+      let lantern: { x: number; y: number; r: number } | null = null;
+      if (hands.length === 2 && hands.every((h) => h.openness > 0.5)) {
+        const a = stage.toWorld(hands[0].palm.x, hands[0].palm.y), b = stage.toWorld(hands[1].palm.x, hands[1].palm.y);
+        const d = a.distanceTo(b);
+        if (d < 5) lantern = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: Math.max(0.5, d * 0.32) };
+      }
+
+      // Neighbours: separation / alignment / cohesion / flash coupling
+      sx.fill(0); sy.fill(0); ax.fill(0); ay.fill(0); cx.fill(0); cy.fill(0); cnt.fill(0); kur.fill(0);
+      const R = 1.3, R2 = R * R, SEP = 0.4;
+      for (let i = 0; i < N; i++) {
+        for (let j = i + 1; j < N; j++) {
+          const dx = px[j] - px[i], dy = py[j] - py[i], d2 = dx * dx + dy * dy;
+          if (d2 > R2) continue;
+          const d = Math.sqrt(d2) + 1e-4;
+          cnt[i]++; cnt[j]++;
+          ax[i] += vx[j]; ay[i] += vy[j]; ax[j] += vx[i]; ay[j] += vy[i];
+          cx[i] += px[j]; cy[i] += py[j]; cx[j] += px[i]; cy[j] += py[i];
+          if (d < SEP) {
+            const s = (SEP - d) / d;
+            sx[i] -= dx * s; sy[i] -= dy * s; sx[j] += dx * s; sy[j] += dy * s;
+          }
+          const k = Math.sin((phase[j] - phase[i]) * Math.PI * 2) * (1 - d / R);
+          kur[i] += k; kur[j] -= k;
+        }
+      }
+
+      let inLantern = 0;
+      for (let i = 0; i < N; i++) {
+        let fx = 0, fy = 0, maxV = 1.3;
+        const m = mode[i];
+        if (m === FREE) {
+          if (cnt[i]) {
+            fx += (ax[i] / cnt[i] - vx[i]) * 0.5 + (cx[i] / cnt[i] - px[i]) * 0.35;
+            fy += (ay[i] / cnt[i] - vy[i]) * 0.5 + (cy[i] / cnt[i] - py[i]) * 0.35;
+          }
+          fx += sx[i] * 2.2; fy += sy[i] * 2.2;
+          wander[i] += (Math.random() - 0.5) * 4 * dt;
+          fx += Math.cos(wander[i]) * 0.9;
+          fy += Math.sin(wander[i]) * 0.9 + Math.sin(f.t * 0.8 + i) * 0.25;
+          // Curiosity: drawn towards a nearby open palm
+          for (const h of hands) {
+            if (h.openness < 0.6) continue;
+            stage.toWorld(h.palm.x, h.palm.y, v);
+            const dx = v.x - px[i], dy = v.y - py[i], d = Math.hypot(dx, dy) + 0.01;
+            if (d < 4.5 && d > 1.2) { fx += (dx / d) * 0.5; fy += (dy / d) * 0.5; }
+          }
+          if (lantern) {
+            const dx = px[i] - lantern.x, dy = py[i] - lantern.y, d = Math.hypot(dx, dy) + 0.01;
+            if (d < 8) {
+              const pull = (lantern.r - d) * 2.2;
+              fx += (dx / d) * pull - (dy / d) * 1.4;
+              fy += (dy / d) * pull + (dx / d) * 1.4;
+              maxV = 2.2;
+              if (d < lantern.r * 1.4) inLantern++;
+            }
+          }
+          // A faint pull towards the middle keeps the swarm from piling up in the corners
+          fx -= (px[i] / hw) * 1.1; fy -= (py[i] / hh) * 0.9;
+          // Turn softly at the edges
+          const mx = hw - 0.8, my = hh - 0.6;
+          if (px[i] > mx) fx -= (px[i] - mx) * 3; else if (px[i] < -mx) fx -= (px[i] + mx) * 3;
+          if (py[i] > my) fy -= (py[i] - my) * 3; else if (py[i] < -my) fy -= (py[i] + my) * 3;
+          maxV += boost[i] * 6;
+        } else {
+          // Perched / leading: a spring pulls towards the target point
+          let tx: number, ty: number;
+          if (m === PERCHED) {
+            const h = hands.find((x) => x.id === handOf[i]);
+            if (!h) { release(i); continue; }
+            stage.toWorld(h.lm[slotOf[i]].x, h.lm[slotOf[i]].y, v);
+            tx = v.x + offX[i]; ty = v.y + offY[i];
+            maxV = 6;
+          } else {
+            const p = trail[Math.min(trail.length - 1, slotOf[i] * 5 + 2)] ?? v.set(px[i], py[i], 0);
+            tx = p.x + Math.sin(f.t * 3 + i) * 0.12; ty = p.y + Math.cos(f.t * 2.6 + i) * 0.12;
+            maxV = 7;
+          }
+          fx = (tx - px[i]) * 26 - vx[i] * 8;
+          fy = (ty - py[i]) * 26 - vy[i] * 8;
+        }
+        vx[i] += fx * dt; vy[i] += fy * dt;
+        const sp = Math.hypot(vx[i], vy[i]);
+        if (sp > maxV) { vx[i] *= maxV / sp; vy[i] *= maxV / sp; }
+        else if (m === FREE && sp < 0.25) { vx[i] *= 1.05; vy[i] *= 1.05; }
+        px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+
+        // Flashing: Kuramoto coupling, so neighbours gradually sync up; perched ones flash slower
+        const w = freq[i] * (m === PERCHED ? 0.55 : 1);
+        phase[i] += (w + (cnt[i] ? (kur[i] / cnt[i]) * 0.3 : 0)) * dt;
+        phase[i] -= Math.floor(phase[i]);
+        boost[i] = Math.max(0, boost[i] - dt * 1.2);
+        const b = 0.14 + 0.86 * flash(phase[i]) + boost[i] + (m === PERCHED ? 0.15 : 0);
+        bright[i] = b;
+        const z = m === FREE ? pz[i] : pz[i] * 0.1;
+        pos[i * 3] = px[i]; pos[i * 3 + 1] = py[i]; pos[i * 3 + 2] = z;
+      }
+
+      glowI += ((lantern ? Math.min(1.2, inLantern / 60) : 0) - glowI) * Math.min(1, dt * 3);
+      glow.visible = glowI > 0.01;
+      if (lantern) { glow.position.set(lantern.x, lantern.y, -0.1); glow.scale.setScalar(lantern.r * 5); }
+      glow.material.uniforms.uI.value = glowI * (0.85 + 0.15 * Math.sin(f.t * 2.2));
+      lightGlow.visible = glow.visible;
+      lightGlow.position.copy(glow.position);
+      lightGlow.scale.copy(glow.scale).multiplyScalar(1.6);
+      lightGlow.material.uniforms.uI.value = glowI * 2.2;
+
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.aBright.needsUpdate = true;
+
+      // Render the light buffer for this frame; the background shader reads it
+      const r = stage.renderer;
+      r.setRenderTarget(lightRT);
+      r.setClearColor(0x000000, 1);
+      r.clear();
+      r.render(lightScene, stage.camera);
+      r.setRenderTarget(null);
+    },
+
+    dispose() {
+      lightRT.dispose();
+      lightScene.traverse((o) => { const m = o as THREE.Mesh; (m.material as THREE.Material | undefined)?.dispose(); });
+      bgMat.dispose();
+    },
+  };
+}
