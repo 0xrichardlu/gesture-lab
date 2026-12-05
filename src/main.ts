@@ -94,6 +94,8 @@ async function boot(source: Source) {
 
   const aspect = width / height;
   const stage = new Stage($('stage'), video, aspect);
+  // The painted stand-in has no sensor noise or exposure drift: skip those passes (they're costly on slow GPUs)
+  if (syn) { stage.frames.denoise = false; stage.frames.autoExposure = false; }
   const gestures = new GestureTracker(aspect);
   // The palm detector only takes 192-224 px input, so a 640-wide frame is plenty.
   const detW = 640, detH = Math.round(640 / aspect);

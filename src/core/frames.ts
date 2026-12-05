@@ -135,10 +135,13 @@ export class FrameRing {
       if (e.ts <= ts) { pick = e; break; }
     }
     pick ??= oldest;
-    this.shownTs = pick.ts;
     // Exposure / white balance: slow, smooth corrections towards the metered target
     if (this.autoExposure && now - this.meterAt > 500) { this.meterAt = now; this.meter(); }
+    const before = this.gain.x + this.gain.y + this.gain.z;
     this.gain.lerp(this.autoExposure ? this.target : ONE, 0.04);
+    // Nothing new to show: skip the pass (matters on slow GPUs)
+    if (pick.ts === this.shownTs && Math.abs(this.gain.x + this.gain.y + this.gain.z - before) < 1e-4) return;
+    this.shownTs = pick.ts;
     this.developMat.uniforms.uSrc.value = pick.rt.texture;
     this.draw(this.developMat, this.out);
   }
