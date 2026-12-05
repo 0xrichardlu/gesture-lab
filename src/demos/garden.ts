@@ -61,6 +61,8 @@ export function garden(): Demo {
   const vines: Vine[] = [];
   let cur: Vine | null = null;
   let lastPoint = -1;
+  /** The hand currently drawing: once a stroke starts it continues while the index finger stays up */
+  let drawId: string | null = null;
   const pen = new THREE.Vector2();
   let target = 0.5;
   const clearHold = new Hold(500);
@@ -396,10 +398,10 @@ export function garden(): Demo {
   function updateVine(v: Vine, dt: number) {
     // Growth: while drawing the tip chases the finger (fast when far behind, settling as it catches up);
     // afterwards it grows in gentle surges. Either way it eases in at the start.
-    const ease = smooth(0, 0.4, time - v.born);
+    const ease = v.handDrawn ? 1 : smooth(0, 0.4, time - v.born);
     const lag = v.total - v.grown;
     const speed = v.handDrawn
-      ? Math.min(4, Math.max(v.drawing ? 0.5 : 1, 0.5 + lag * 1.6))
+      ? Math.min(10, Math.max(v.drawing ? 0.5 : 1, 0.5 + lag * 6))
       : v.speedK * (0.75 + 0.5 * (0.5 + 0.35 * Math.sin(time * 0.8 + v.seed) + 0.15 * Math.sin(time * 2.3 + v.seed * 2)));
     v.grown = Math.min(v.total, v.grown + GROW_SPEED * speed * ease * dt);
     v.tipLive += ((v.grown < v.total - 1e-3 ? 1 : 0) - v.tipLive) * Math.min(1, dt / 0.3);
@@ -578,24 +580,33 @@ export function garden(): Demo {
     }
   }
 
-  function handleInput(hands: Hand[]) {
+  function handleInput(hands: Hand[], dt: number) {
     const { stage } = ctx;
-    const pointer = hands.find((h) => h.gesture === 'point');
+    // Start a stroke with a clear "point"; keep drawing as long as the index finger stays up
+    // (a half-raised middle finger or a one-frame misclassification must not break the stroke)
+    const keeps = (h: Hand) => h.fingers[0] && h.gesture !== 'open' && h.gesture !== 'fist' && h.gesture !== 'victory';
+    const pointer = hands.find((h) => h.id === drawId && keeps(h)) ?? hands.find((h) => h.gesture === 'point');
     if (pointer) {
       const w = stage.toWorld(pointer.lm[8].x, pointer.lm[8].y);
-      if (!cur) { cur = newVine(w.x, w.y); cur.handDrawn = true; pen.set(w.x, w.y); }
-      pen.lerp(new THREE.Vector2(w.x, w.y), 0.35);
+      if (!cur || pointer.id !== drawId) {
+        if (cur) endStroke(cur);
+        cur = newVine(w.x, w.y); cur.handDrawn = true; pen.set(w.x, w.y);
+      }
+      drawId = pointer.id;
+      // Light smoothing only (the hand filter already removes jitter): ~12 ms time constant, frame-rate independent
+      pen.lerp(new THREE.Vector2(w.x, w.y), 1 - Math.exp(-dt / 0.012));
       addPoint(cur, pen.x, pen.y);
       lastPoint = time;
       seed.position.set(w.x, w.y, 0.1);
-    } else if (cur && time - lastPoint > 0.2) {
+    } else if (cur && time - lastPoint > 0.3) {
       endStroke(cur);
       cur = null;
+      drawId = null;
     }
     seed.visible = !!pointer;
 
     // Flowers follow the hand that isn't drawing; with no such hand they slowly breathe on their own
-    const others = hands.filter((h) => h.gesture !== 'point');
+    const others = hands.filter((h) => h !== pointer);
     target = others.length
       ? THREE.MathUtils.smoothstep(Math.max(...others.map((h) => h.openness)), 0.2, 0.85)
       : 0.55 + Math.sin(time * 0.6) * 0.15;
@@ -677,7 +688,7 @@ export function garden(): Demo {
       const dt = Math.min(f.dt, 0.05); // advance in real time, so growth doesn't slow down at low frame rates
       const hands = f.hands.slice(0, 2);
       if (clearHold.update(hands.some((h) => h.gesture === 'victory'), f.t)) vines.forEach((v) => wiltVine(v, 1.2));
-      handleInput(hands);
+      handleInput(hands, dt);
       updateBrushers(hands, dt);
       for (const p of pendingHalo.filter((x) => time >= x.at)) {
         const v = newVine(p.pts[0].x, p.pts[0].y);
