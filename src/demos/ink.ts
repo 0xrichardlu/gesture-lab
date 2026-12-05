@@ -397,6 +397,7 @@ export function ink(): Demo {
 
   return {
     title: 'Ink',
+    modes: 3,
     needsBody: true,
     guide: [
       ['Sweep a finger', 'drag ink through the water'],

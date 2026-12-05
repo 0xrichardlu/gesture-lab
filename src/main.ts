@@ -6,17 +6,8 @@ import { Recorder, type Clip, type Framing } from './core/recorder';
 import { SyntheticCamera, PointerHands, walkIn } from './core/synthetic';
 import { drawDebug } from './core/draw';
 import type { Demo, DemoCtx } from './demos/types';
-import { home, startCardPreviews } from './demos/home';
-
-const routes: Record<string, () => Promise<() => Demo>> = {
-  water: () => import('./demos/water').then((m) => m.water),
-  fireflies: () => import('./demos/fireflies').then((m) => m.fireflies),
-  garden: () => import('./demos/garden').then((m) => m.garden),
-  ink: () => import('./demos/ink').then((m) => m.ink),
-  sand: () => import('./demos/sand').then((m) => m.sand),
-};
-/** Demos with number-key modes (1..n); the current mode is kept in the URL so links reopen it. */
-const MODES: Record<string, number> = { water: 3, ink: 3 };
+import { home, buildCards, startCardPreviews } from './demos/home';
+import { effectById } from './effects';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -41,6 +32,7 @@ function setLoading(text: string | null) {
 
 /** The landing gate: nothing asks for the camera until the visitor chooses to start. */
 function gate() {
+  buildCards();
   startCardPreviews();
   $('home').hidden = false;
   document.body.dataset.demo = 'home';
@@ -55,7 +47,8 @@ function gate() {
     a.addEventListener('click', () => { if (!started) setTimeout(() => go('camera')); });
   }
   const { id } = parseHash();
-  if (routes[id]) $('gate-title').textContent = `Open ${id[0].toUpperCase() + id.slice(1)}`;
+  const target = effectById(id);
+  if (target) $('gate-title').textContent = `Open ${target.title}`;
 
   if (params.has('synthetic')) return go('synthetic');
   // Returning visitors who already granted the camera go straight in
@@ -144,9 +137,10 @@ async function boot(source: Source) {
 
   async function route() {
     const { id: rawId, mode: m } = parseHash();
-    const id = routes[rawId] ? rawId : '';
+    const entry = effectById(rawId);
+    const id = entry ? rawId : '';
     const token = ++switching;
-    const factory = id ? await routes[id]() : home;
+    const factory = entry ? await entry.load() : home;
     if (token !== switching) return;
     ready = false;
     demo.dispose?.();
@@ -159,7 +153,7 @@ async function boot(source: Source) {
     stage.body.setEnabled(!!demo.needsBody);
     hands?.setBody(!!demo.needsBody);
     await demo.init(ctx);
-    if (MODES[id] && m > 1 && m <= MODES[id]) setMode(m);
+    if (demo.modes && m > 1 && m <= demo.modes) setMode(m);
     showGuide(demo);
     routedAt = enteredAt = performance.now();
     if (token === switching) ready = true;
@@ -233,7 +227,7 @@ async function boot(source: Source) {
     if (k === 'd') debug = !debug;
     else if (k === 'r') toggleRec();
     else if (k === 'escape') { if (!share.hidden) $('share-close').click(); else location.hash = '#/'; }
-    else if (MODES[demoId] && /^[1-9]$/.test(k) && +k <= MODES[demoId]) setMode(+k);
+    else if (demo.modes && /^[1-9]$/.test(k) && +k <= demo.modes) setMode(+k);
     else demo.onKey?.(e);
   });
 

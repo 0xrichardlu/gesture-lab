@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "postinstall": "node scripts/copy-wasm.mjs"
+    "postinstall": "node scripts/copy-wasm.mjs",
+    "new-effect": "node scripts/new-effect.mjs",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",
@@ -15,9 +17,10 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "playwright": "^1.65.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
   },
-  "description": "Hand-gesture interactive visuals in the browser: water, fireflies and a living garden.",
+  "description": "Play with water, fireflies, a living garden, ink and sand using only your hands, in the browser.",
   "license": "MIT"
 }

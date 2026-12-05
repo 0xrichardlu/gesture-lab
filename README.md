@@ -109,12 +109,34 @@ Each demo has its own link, including its mode, e.g. [`#/ink?mode=3`](https://0x
 | right-drag | two fingers | open palm |
 | hold `F` | three fingers | fist |
 
+## Make your own effect
+
+Every effect is one TypeScript file. Start from a working template, build without a webcam (your mouse is the hand), and your effect gets a card on the home page with your name on it.
+
+```bash
+npm install
+npm run new-effect -- aurora "Aurora" your-github-name
+npm run dev    # then open http://localhost:5173/?synthetic=1#/aurora
+```
+
+- **Guide:** [docs/CREATING_EFFECTS.md](docs/CREATING_EFFECTS.md) covers the hand, body and stage API, and what makes an effect feel alive.
+- **Ideas waiting for someone:** [`good first effect`](https://github.com/0xrichardlu/gesture-lab/labels/good%20first%20effect) issues.
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). CI builds every pull request and plays each effect headless in the no-camera mode.
+
+### Effects and authors
+
+| Effect | Author |
+|---|---|
+| Water, Fireflies, Garden, Ink, Sand | [@0xrichardlu](https://github.com/0xrichardlu) |
+| *yours here* | |
+
 ## Run locally
 
 ```bash
 npm install        # also copies the MediaPipe wasm runtime into public/wasm
 npm run dev        # http://localhost:5173
 npm run build      # static build in dist/
+npm run smoke      # headless run of every effect in no-camera mode (uses your installed Chrome; SMOKE_CHANNEL=chromium for Playwright's)
 ```
 
 Keep the browser window in the foreground: background tabs are throttled to a few frames per second. `http://localhost:5173/?synthetic=1` runs every demo without a camera.
@@ -155,7 +177,9 @@ src/
   main.ts            app shell: camera, worker, router, render loop
   core/              camera, hand + body worker, gesture tracker, body field, Three.js stage, recorder,
                      synthetic camera + pointer hands (no-camera mode)
-  demos/             water, fireflies, garden (+ flower, foliage), ink, sand, home
+  effects.ts         the effect registry: routes, home cards, smoke test
+  demos/             water, fireflies, garden (+ flower, foliage), ink, sand, home, _template (Lens)
+scripts/             new-effect scaffolder, smoke test, wasm copy
 ```
 
 ## Privacy

@@ -331,6 +331,7 @@ export function water(): Demo {
 
   return {
     title: 'Water',
+    modes: 3,
     needsBody: true,
     guide: [
       ['Sweep a finger', 'leave a wake on the surface'],

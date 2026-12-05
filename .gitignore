@@ -3,3 +3,4 @@ dist
 public/wasm
 *.log
 .DS_Store
+smoke-shots/

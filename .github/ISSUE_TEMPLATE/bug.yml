@@ -1,0 +1,26 @@
+name: Bug report
+description: Something doesn't work or runs slowly
+labels: ["bug"]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Effect and link
+      placeholder: "Ink, https://0xrichardlu.github.io/gesture-lab/#/ink?mode=2"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Browser, OS and GPU
+      placeholder: Chrome 131, Windows 11, Intel Iris Xe
+  - type: input
+    id: fps
+    attributes:
+      label: fps shown in the top-right corner

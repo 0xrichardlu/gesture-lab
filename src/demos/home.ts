@@ -1,4 +1,5 @@
 import type { Demo } from './types';
+import { EFFECTS } from '../effects';
 
 /** Home page background: just the dimmed live camera. */
 export function home(): Demo {
@@ -150,7 +151,30 @@ const sand: Painter = (g, w, h, t) => {
   }
 };
 
+/** Default preview for effects without their own painter: a slow drifting glow. */
+const glow: Painter = (g, w, h, t) => {
+  g.fillStyle = '#080a09'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 3; i++) {
+    const x = w * (0.5 + 0.3 * Math.sin(t * 0.4 + i * 2.1)), y = h * (0.5 + 0.25 * Math.cos(t * 0.33 + i * 1.7));
+    const r = g.createRadialGradient(x, y, 0, x, y, h * 0.6);
+    r.addColorStop(0, ['#e9d9a855', '#9fd3e644', '#b9d99a44'][i]); r.addColorStop(1, '#0000');
+    g.fillStyle = r; g.fillRect(0, 0, w, h);
+  }
+};
+
 const PAINTERS: Record<string, Painter> = { water, fireflies, garden, ink, sand };
+
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI'];
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Home cards, one per listed effect in src/effects.ts. */
+export function buildCards() {
+  const el = document.querySelector('.cards')!;
+  el.innerHTML = EFFECTS.filter((e) => !e.hidden).map((e, i) =>
+    `<a class="card${e.feature ? ' feature' : ''}" href="#/${e.id}"><canvas data-preview="${e.id}"></canvas>` +
+    `<b>${ROMAN[i] ?? i + 1}</b><h2>${esc(e.title)}</h2><p>${esc(e.blurb)}</p>` +
+    (e.author ? `<i class="by">by @${esc(e.author)}</i>` : '') + `</a>`).join('');
+}
 
 /** Animated thumbnails on the home cards (plain 2D canvas, only runs while the home page is visible). */
 export function startCardPreviews() {
@@ -167,7 +191,7 @@ export function startCardPreviews() {
       if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
       const g = c.getContext('2d')!;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      PAINTERS[c.dataset.preview!]?.(g, w, h, t);
+      (PAINTERS[c.dataset.preview!] ?? glow)(g, w, h, t);
     }
   }
   frame();

@@ -58,6 +58,7 @@ kbd { border: 1px solid #4a4a3e; border-radius: 4px; padding: 0 5px; color: #e9d
   .card p { line-height: 1.6; }
   .cards { gap: 18px; }
 }
+.card .by { display: block; padding: 10px 22px 0; font-size: 11px; font-style: normal; color: #6f7a6a; letter-spacing: .5px; }
 .card.feature { border-color: #9fd3e655; box-shadow: 0 0 44px #7fd6ff1a; }
 button { font: inherit; cursor: pointer; }
 #gate { pointer-events: auto; display: flex; flex-direction: column; align-items: center; margin: -10px 0 36px; }

@@ -1,0 +1,28 @@
+name: Effect idea
+description: Propose a new effect for the lab
+labels: ["effect idea"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What does the viewer do with their hands or body, and what happens to the picture?
+      placeholder: Sweep a hand and the room behind it turns to falling snow…
+    validations:
+      required: true
+  - type: textarea
+    id: real
+    attributes:
+      label: How it changes the real picture
+      description: Effects here bend, light, erode or reveal the actual video rather than drawing on top. How would this one do that?
+  - type: textarea
+    id: refs
+    attributes:
+      label: References
+      description: Links, videos, papers or techniques (e.g. reaction-diffusion, SPH, boids).
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Building it
+      options:
+        - label: I'd like to build this myself

@@ -59,6 +59,18 @@ GPU 上解二维波动方程，用水面法线折射实时画面，带色散、�
 | 右键拖动 | 双指 | 张开手掌 |
 | 按住 `F` | 三指 | 握拳 |
 
+## 做一个你自己的效果
+
+每个效果就是一个 TypeScript 文件。从能跑的模板开始，不需要摄像头（鼠标就是手），完成后首页会出现一张署你名字的卡片。
+
+```bash
+npm install
+npm run new-effect -- aurora "Aurora" 你的GitHub用户名
+npm run dev    # 打开 http://localhost:5173/?synthetic=1#/aurora
+```
+
+接口和"怎样让效果有生命感"见 [docs/CREATING_EFFECTS.md](docs/CREATING_EFFECTS.md)（英文）；待认领的点子在 [`good first effect`](https://github.com/0xrichardlu/gesture-lab/labels/good%20first%20effect) 标签下；贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## 本地运行
 
 ```bash
