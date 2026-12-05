@@ -296,7 +296,13 @@ export class FlowerModel {
     this.shadow.scale.setScalar(size * THREE.MathUtils.lerp(0.9, 2.3, Math.min(1, o)));
   }
 
-  setFade(alpha: number, wilt: number) {
+  /** Extra swing on top of update(): rz turns the head in the picture plane, rx nods it */
+  nudge(rz: number, rx: number) {
+    this.group.rotation.z += rz;
+    this.group.rotation.x += rx;
+  }
+
+    setFade(alpha: number, wilt: number) {
     for (const m of this.mats) { m.uniforms.uAlpha.value = alpha; m.uniforms.uWilt.value = wilt; }
     for (const m of this.stamenMats) m.opacity = alpha;
     this.shadow.material.uniforms.uI.value = 0.32 * alpha * (1 - wilt * 0.5);

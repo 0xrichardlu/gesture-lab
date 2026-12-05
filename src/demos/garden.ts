@@ -13,11 +13,19 @@ const MAXP = 900;          // max path points per vine
 const MAX_VINES = 14;
 const GROW_SPEED = 2.2;    // world units per second
 const VINE_W = 0.062;
+const NODE_GAP = 0.7;      // spacing of the spring skeleton along a vine (world units)
+const BRUSH_R = 1.6;       // how far a moving hand pushes plants
 
-const easeOutBack = (x: number) => {
-  const c1 = 1.70158, c3 = c1 + 1;
-  return x <= 0 ? 0 : x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-};
+const easeOutCubic = (x: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** Wind: a few travelling waves with incommensurate frequencies and slow gust swells. Returns a force. */
+function wind(x: number, y: number, t: number, out: { x: number; y: number }) {
+  const gust = 0.55 + 0.3 * Math.sin(t * 0.23) + 0.25 * Math.sin(t * 0.61 + 1.3);
+  out.x = gust * (0.25 + Math.sin(x * 0.45 - t * 1.3) * 0.5 + Math.sin(x * 0.9 + y * 0.4 - t * 2.1) * 0.25 + Math.sin(y * 0.7 - t * 0.9 + 2) * 0.15) * 0.7;
+  out.y = gust * (Math.sin(x * 0.6 + y * 0.3 + t * 1.1) * 0.5 + Math.sin(y * 0.8 - t * 1.7) * 0.3) * 0.3;
+  return out;
+}
 
 const softVert = /* glsl */ `attribute float aA; varying float vA; uniform float uSize;
 void main(){ vA = aA; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = uSize * (10.0 / -mv.z); gl_Position = projectionMatrix * mv; }`;
@@ -25,10 +33,14 @@ const softFrag = /* glsl */ `varying float vA; uniform vec3 uColor;
 void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(uColor * exp(-d*d*6.0) * vA, 1.0); }`;
 
 interface Tendril { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; s: number; side: number; size: number; born: number; phase: number }
-interface Leaf { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; shadow: THREE.Mesh; s: number; side: number; size: number; born: number; phase: number; tilt: number; roll: number }
+interface Leaf {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; shadow: THREE.Mesh; s: number; side: number; size: number; born: number; phase: number; tilt: number; roll: number;
+  ang: number; angV: number; fallAt: number; fall?: { vx: number; vy: number; spin: number };
+}
 interface Flower {
   model: FlowerModel; stem: THREE.Mesh; s: number; side: number; size: number; born: number; phase: number;
   open: number; vel: number; k: number; falling?: { v: THREE.Vector2; spin: number }[];
+  ang: number; angV: number; nod: number; nodV: number;
 }
 interface Vine {
   path: number[]; cum: number[]; total: number; grown: number; drawing: boolean;
@@ -36,6 +48,11 @@ interface Vine {
   pos: Float32Array; perp: Float32Array; sArr: Float32Array; dist: Float32Array; leafShadowMat: THREE.ShaderMaterial;
   leaves: Leaf[]; flowers: Flower[]; tendrils: Tendril[]; nextLeaf: number; nextFlower: number; nextTendril: number; side: number; leafSet: number;
   seed: number; wilt: number; wiltSpeed: number; dark: THREE.Color; light: THREE.Color;
+  /** Spring skeleton: one node every NODE_GAP of arc length (node 0 = the root, fixed) */
+  ndx: number[]; ndy: number[]; nvx: number[]; nvy: number[];
+  born: number; speedK: number; tipLive: number; tnx: number; tny: number;
+  /** Drawn by hand (the tip chases the finger) rather than grown on its own (halo) */
+  handDrawn: boolean;
 }
 
 export function garden(): Demo {
@@ -49,6 +66,8 @@ export function garden(): Demo {
   const clearHold = new Hold(500);
   const haloHold = new Hold(1000);
   let haloAt = -10;
+  /** Halo vines waiting for their start time, so the halo climbs in a ripple rather than all at once */
+  let pendingHalo: { at: number; pts: THREE.Vector3[]; speedK: number }[] = [];
   let leafGeos: THREE.BufferGeometry[][] = [], tendrilGeos: THREE.BufferGeometry[] = [], stemGeo!: THREE.PlaneGeometry;
   let acrossAttr!: THREE.BufferAttribute;
   let assets!: FlowerAssets;
@@ -66,8 +85,8 @@ export function garden(): Demo {
   let time = 0;
 
   // ---------- Path sampling ----------
-  /** Point at arc length s (including wind sway), written to out; returns the tangent angle */
-  function sample(v: Vine, s: number, out: THREE.Vector2) {
+  /** Point at arc length s on the drawn path (no motion), written to out; returns the tangent angle */
+  function rest(v: Vine, s: number, out: THREE.Vector2) {
     const { cum, path } = v;
     const n = cum.length;
     if (n < 2) { out.set(path[0], path[1]); return 0; }
@@ -78,13 +97,103 @@ export function garden(): Demo {
     const f = (s - cum[lo]) / seg;
     const x0 = path[lo * 2], y0 = path[lo * 2 + 1], x1 = path[hi * 2], y1 = path[hi * 2 + 1];
     out.set(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
-    swayAt(v, s, out);
     return Math.atan2(y1 - y0, x1 - x0);
   }
-  function swayAt(v: Vine, s: number, out: THREE.Vector2) {
-    const k = Math.min(1, s / 3) * (1 - v.wilt * 0.5);
-    out.x += Math.sin(time * 1.1 + s * 0.8 + v.seed) * 0.05 * k;
-    out.y += Math.cos(time * 0.9 + s * 0.6 + v.seed * 1.7) * 0.035 * k;
+  /** Point at arc length s including the plant's motion (skeleton springs + growing-tip sway); returns the tangent angle */
+  function sample(v: Vine, s: number, out: THREE.Vector2) {
+    const a = rest(v, s, out);
+    dispAt(v, s, out);
+    return a;
+  }
+  /** Adds the skeleton's displacement at arc length s (linear between nodes) */
+  function dispAt(v: Vine, s: number, out: THREE.Vector2) {
+    const n = v.ndx.length;
+    if (n >= 2) {
+      const fi = Math.min(n - 1.001, Math.max(0, s / NODE_GAP)), i = Math.floor(fi), f = fi - i;
+      out.x += v.ndx[i] * (1 - f) + v.ndx[i + 1] * f;
+      out.y += v.ndy[i] * (1 - f) + v.ndy[i + 1] * f;
+    }
+    // Circumnutation: a growing tip sways from side to side, as if searching
+    const d = v.grown - s;
+    if (v.tipLive > 0.001 && d < 0.4) {
+      const k = Math.pow((0.4 - Math.max(0, d)) / 0.4, 2) * v.tipLive * Math.sin(time * 2.6 + v.seed) * 0.05;
+      out.x += v.tnx * k; out.y += v.tny * k;
+    }
+  }
+  /** Skeleton velocity at arc length s */
+  function velAt(v: Vine, s: number, out: { x: number; y: number }) {
+    const n = v.nvx.length;
+    out.x = out.y = 0;
+    if (n < 2) return out;
+    const fi = Math.min(n - 1.001, Math.max(0, s / NODE_GAP)), i = Math.floor(fi), f = fi - i;
+    out.x = v.nvx[i] * (1 - f) + v.nvx[i + 1] * f;
+    out.y = v.nvy[i] * (1 - f) + v.nvy[i + 1] * f;
+    return out;
+  }
+
+  // ---------- Physics: wind + hands push the skeleton; springs pull it back ----------
+  const W = { x: 0, y: 0 }, NV = { x: 0, y: 0 };
+  const R = new THREE.Vector2();
+  /** Moving hand points this frame: position + velocity (world), and whether it is the drawing fingertip */
+  let brushers: { x: number; y: number; vx: number; vy: number; drawing: boolean }[] = [];
+  const prevHandPts = new Map<string, { x: number; y: number; vx: number; vy: number }>();
+
+  function updateBrushers(hands: Hand[], dt: number) {
+    const { stage } = ctx;
+    const seen = new Set<string>();
+    brushers = [];
+    for (const h of hands) {
+      for (const [key, p] of [[h.id + ':p', h.palm], [h.id + ':t', h.lm[8]]] as const) {
+        seen.add(key);
+        const w = stage.toWorld(p.x, p.y);
+        const prev = prevHandPts.get(key);
+        let vx = 0, vy = 0;
+        if (prev && dt > 0) {
+          vx = prev.vx + ((w.x - prev.x) / dt - prev.vx) * 0.5;
+          vy = prev.vy + ((w.y - prev.y) / dt - prev.vy) * 0.5;
+        }
+        prevHandPts.set(key, { x: w.x, y: w.y, vx, vy });
+        brushers.push({ x: w.x, y: w.y, vx, vy, drawing: h.gesture === 'point' });
+      }
+    }
+    for (const k of [...prevHandPts.keys()]) if (!seen.has(k)) prevHandPts.delete(k);
+  }
+
+  function stepSkeleton(v: Vine, dt: number) {
+    // Grow the node chain along with the path
+    while (v.ndx.length * NODE_GAP <= v.total + NODE_GAP) { v.ndx.push(0); v.ndy.push(0); v.nvx.push(0); v.nvy.push(0); }
+    const n = Math.min(v.ndx.length, Math.ceil(v.grown / NODE_GAP) + 2);
+    const live = 1 - Math.min(1, v.wilt) * 0.5;
+    const sub = 2, h = dt / sub;
+    for (let it = 0; it < sub; it++) {
+      for (let i = 1; i < n; i++) {
+        const s = i * NODE_GAP;
+        rest(v, s, R);
+        const k = 18 / (1 + s * 0.35), c = 2.2 * Math.sqrt(k) * 0.45;
+        const dx = v.ndx[i], dy = v.ndy[i];
+        let fx = -k * dx - c * v.nvx[i], fy = -k * dy - c * v.nvy[i];
+        const md = Math.hypot(dx, dy), soft = (0.2 + s * 0.06) * 0.55;
+        if (md > soft) { const e = (md - soft) / md * k * 4; fx -= dx * e; fy -= dy * e; }
+        // Neighbour coupling keeps the chain smooth (the last node only feels its parent)
+        const nx = i + 1 < n ? v.ndx[i + 1] : dx, ny = i + 1 < n ? v.ndy[i + 1] : dy;
+        fx += 6 * (v.ndx[i - 1] + nx - 2 * dx); fy += 6 * (v.ndy[i - 1] + ny - 2 * dy);
+        wind(R.x, R.y, time, W);
+        const reach = Math.min(1, s / 2.5); // close to the root the stem barely moves
+        fx += W.x * reach * live; fy += W.y * reach * live;
+        for (const b of brushers) {
+          if (b.drawing && v === cur) continue;
+          const ddx = R.x + dx - b.x, ddy = R.y + dy - b.y, d = Math.hypot(ddx, ddy);
+          if (d > BRUSH_R) continue;
+          const fall = 1 - d / BRUSH_R, g = fall * fall * 3 * live;
+          fx += b.vx * g; fy += b.vy * g;
+        }
+        v.nvx[i] += fx * h; v.nvy[i] += fy * h;
+        v.ndx[i] += v.nvx[i] * h; v.ndy[i] += v.nvy[i] * h;
+        // Keep it a plant, not a rope: well past its usual sway it stiffens sharply (a hard stop only as a safety net)
+        const m = Math.hypot(v.ndx[i], v.ndy[i]), lim = 0.2 + s * 0.06;
+        if (m > lim) { v.ndx[i] *= lim / m; v.ndy[i] *= lim / m; }
+      }
+    }
   }
 
   // ---------- Creation ----------
@@ -113,6 +222,7 @@ export function garden(): Demo {
       leaves: [], flowers: [], tendrils: [], nextLeaf: 0.3, nextFlower: 0.9 + Math.random() * 0.5, nextTendril: 0.8 + Math.random(),
       side: Math.random() < 0.5 ? 1 : -1, leafSet: (Math.random() * LEAF_SHAPES.length) | 0,
       seed: Math.random() * 100, wilt: 0, wiltSpeed: 0, dark, light,
+      ndx: [0], ndy: [0], nvx: [0], nvy: [0], born: time, speedK: 1, tipLive: 0, tnx: 0, tny: 0, handDrawn: false,
     };
     vines.push(v);
     const alive = vines.filter((x) => !x.wiltSpeed);
@@ -140,7 +250,8 @@ export function garden(): Demo {
     scene.add(shadow, mesh);
     v.side = -v.side;
     v.leaves.push({ mesh, shadow, s, side: v.side, size: (0.52 + Math.random() * 0.26) * (back ? 0.9 : 1) * (v.leafSet === 2 ? 0.85 : 1), born: -1, phase: Math.random() * 6,
-      tilt: 0.7 + Math.random() * 0.45, roll: (0.25 + Math.random() * 0.45) * (Math.random() < 0.5 ? 1 : -1) });
+      tilt: 0.7 + Math.random() * 0.45, roll: (0.25 + Math.random() * 0.45) * (Math.random() < 0.5 ? 1 : -1),
+      ang: 0, angV: 0, fallAt: 99 });
   }
 
   function addTendril(v: Vine, s: number) {
@@ -165,7 +276,7 @@ export function garden(): Demo {
     model.shadow.visible = false;
     scene.add(stem, model.shadow, model.group);
     const k = 7 + Math.random() * 6;
-    v.flowers.push({ model, stem, s, side: v.side, size: 0.6 + Math.random() * 0.2, born: -1, phase: Math.random() * 6, open: 0, vel: 0, k });
+    v.flowers.push({ model, stem, s, side: v.side, size: 0.6 + Math.random() * 0.2, born: -1, phase: Math.random() * 6, open: 0, vel: 0, k, ang: 0, angV: 0, nod: 0, nodV: 0 });
   }
 
   function pushPoint(v: Vine, x: number, y: number) {
@@ -222,6 +333,7 @@ export function garden(): Demo {
   function wiltVine(v: Vine, speed: number) {
     if (v.wiltSpeed) return;
     v.wiltSpeed = speed;
+    for (const l of v.leaves) if (Math.random() < 0.4) l.fallAt = 0.5 + Math.random() * 0.6;
     if (v === cur) cur = null;
     for (const fl of v.flowers) {
       if (fl.born < 0) continue;
@@ -257,7 +369,7 @@ export function garden(): Demo {
     const ss: number[] = [];
     for (let i = 0; i < cum.length && cum[i] < g; i++) {
       P.set(path[i * 2], path[i * 2 + 1]);
-      swayAt(v, cum[i], P);
+      dispAt(v, cum[i], P);
       pts.push(P.x, P.y); ss.push(cum[i]);
     }
     sample(v, g, P);
@@ -282,8 +394,21 @@ export function garden(): Demo {
   }
 
   function updateVine(v: Vine, dt: number) {
-    v.grown = Math.min(v.total, v.grown + GROW_SPEED * dt * (v.drawing ? 1 : 1.3));
+    // Growth: while drawing the tip chases the finger (fast when far behind, settling as it catches up);
+    // afterwards it grows in gentle surges. Either way it eases in at the start.
+    const ease = smooth(0, 0.4, time - v.born);
+    const lag = v.total - v.grown;
+    const speed = v.handDrawn
+      ? Math.min(4, Math.max(v.drawing ? 0.5 : 1, 0.5 + lag * 1.6))
+      : v.speedK * (0.75 + 0.5 * (0.5 + 0.35 * Math.sin(time * 0.8 + v.seed) + 0.15 * Math.sin(time * 2.3 + v.seed * 2)));
+    v.grown = Math.min(v.total, v.grown + GROW_SPEED * speed * ease * dt);
+    v.tipLive += ((v.grown < v.total - 1e-3 ? 1 : 0) - v.tipLive) * Math.min(1, dt / 0.3);
+    {
+      const a = rest(v, Math.max(0, v.grown - 0.05), P);
+      v.tnx = -Math.sin(a); v.tny = Math.cos(a);
+    }
     if (v.wiltSpeed) v.wilt = Math.min(1.6, v.wilt + v.wiltSpeed * dt);
+    stepSkeleton(v, dt);
     const fade = 1 - Math.max(0, v.wilt - 1) / 0.6;
     v.mesh.material.uniforms.uAlpha.value = fade;
     v.mesh.material.uniforms.uWilt.value = Math.min(1, v.wilt);
@@ -292,14 +417,39 @@ export function garden(): Demo {
     buildRibbon(v);
 
     for (const l of v.leaves) {
-      if (l.born < 0) { if (v.grown >= l.s) l.born = time; else continue; }
+      if (l.born < 0) { if (v.grown >= l.s) l.born = time + 0.05 + Math.random() * 0.25; else continue; }
+      if (time < l.born) continue;
+      if (l.fall) {
+        // Detached: drifts down, swinging and spinning, and fades
+        l.fall.vy = Math.max(-0.7, l.fall.vy - 0.6 * dt);
+        l.mesh.position.x += (l.fall.vx + Math.sin(time * 2.4 + l.phase) * 0.35) * dt;
+        l.mesh.position.y += l.fall.vy * dt;
+        l.mesh.rotation.z += l.fall.spin * dt;
+        l.mesh.rotation.x += l.fall.spin * 0.7 * dt;
+        l.mesh.material.uniforms.uAlpha.value = fade * Math.max(0, 1 - (v.wilt - l.fallAt) / 1.1);
+        continue;
+      }
+      if (v.wilt >= l.fallAt) {
+        l.fall = { vx: (Math.random() - 0.5) * 0.4, vy: -0.05, spin: (Math.random() - 0.5) * 4 };
+        l.shadow.visible = false;
+        continue;
+      }
       const a = sample(v, l.s, P);
-      const grow = easeOutBack(Math.min(1, (time - l.born) / 0.7));
-      const droop = v.wilt * 0.9 * l.side;
+      // Unfurl: starts small, curled edge-on and lying along the stem, then opens out (no overshoot)
+      const p = easeOutCubic((time - l.born) / 1.2);
+      const tilt = 0.1 + (l.tilt - 0.1) * p;
+      const roll = Math.sign(l.roll) * 1.35 + (l.roll - Math.sign(l.roll) * 1.35) * p;
+      // Secondary motion: an angular spring driven by how the stem moves across the leaf and by the wind
+      const na = a + l.side * tilt + Math.PI / 2;
+      velAt(v, l.s, NV); wind(P.x, P.y, time, W);
+      const drive = (NV.x * Math.cos(na) + NV.y * Math.sin(na)) * 3 + (W.x * Math.cos(na) + W.y * Math.sin(na)) * 0.6;
+      l.angV += (-40 * l.ang - 4.4 * l.angV + drive) * dt;
+      l.ang = Math.max(-0.8, Math.min(0.8, l.ang + l.angV * dt));
+      const droop = Math.pow(Math.min(1, v.wilt), 1.6) * 0.9 * l.side;
       l.mesh.position.set(P.x, P.y, 0.05);
-      l.mesh.rotation.z = a + l.side * l.tilt + Math.sin(time * 1.6 + l.phase) * 0.1 - droop;
-      l.mesh.rotation.x = l.roll + Math.sin(time * 1.3 + l.phase * 2) * 0.12; // flutters gently in the wind
-      const ls = l.size * grow;
+      l.mesh.rotation.z = a + l.side * tilt + l.ang + Math.sin(time * 3.1 + l.phase) * 0.025 - droop;
+      l.mesh.rotation.x = roll + l.ang * 0.6 * l.side;
+      const ls = l.size * (0.05 + 0.95 * p);
       l.mesh.scale.set(ls, ls * l.side, ls);
       l.shadow.position.set(P.x + 0.05, P.y - 0.07, 0.02);
       l.shadow.rotation.z = l.mesh.rotation.z;
@@ -315,7 +465,7 @@ export function garden(): Demo {
       t.mesh.rotation.z = a + t.side * 0.6 + Math.sin(time * 1.2 + t.phase) * 0.08 - v.wilt * 0.6 * t.side;
       t.mesh.scale.set(t.size, t.size * t.side, 1);
       const u = t.mesh.material.uniforms;
-      u.uCut.value = Math.min(1, (time - t.born) / 1.6);
+      u.uCut.value = easeOutCubic((time - t.born) / 1.6);
       u.uAlpha.value = fade;
       u.uWilt.value = Math.min(1, v.wilt);
     }
@@ -336,9 +486,19 @@ export function garden(): Demo {
       if (fl.born < 0) { if (v.grown >= fl.s) { fl.born = time; fl.stem.visible = fl.model.shadow.visible = true; } else continue; }
       const a = sample(v, fl.s, P);
       // Short stalk: leaves the vine along its normal, bending slightly upwards
-      const na = a + fl.side * (Math.PI / 2 - 0.35);
-      const grow = easeOutBack(Math.min(1, (time - fl.born) / 1.0));
-      const stemLen = 0.32 * grow;
+      // Head on a short stalk: the stalk swings behind the vine's motion (angular spring), the head nods
+      velAt(v, fl.s, NV); wind(P.x, P.y, time, W);
+      const na0 = a + fl.side * (Math.PI / 2 - 0.35);
+      const across = (NV.x + W.x * 0.2) * -Math.sin(na0) + (NV.y + W.y * 0.2) * Math.cos(na0);
+      fl.angV += (-30 * fl.ang - 3.8 * fl.angV - across * 2.5) * dt;
+      fl.ang = Math.max(-0.7, Math.min(0.7, fl.ang + fl.angV * dt));
+      fl.nodV += (-22 * fl.nod - 3 * fl.nodV + (NV.y + W.y * 0.3) * 1.5) * dt;
+      fl.nod = Math.max(-0.5, Math.min(0.5, fl.nod + fl.nodV * dt));
+      const na = na0 + fl.ang;
+      // The stalk extends first, then the head swells as a bud
+      const age = time - fl.born;
+      const grow = easeOutCubic((age - 0.4) / 1.1);
+      const stemLen = 0.32 * easeOutCubic(age / 0.8);
       Q.set(P.x + Math.cos(na) * stemLen, P.y + Math.sin(na) * stemLen);
       fl.stem.position.set((P.x + Q.x) / 2, (P.y + Q.y) / 2, 0);
       fl.stem.rotation.z = na;
@@ -346,11 +506,13 @@ export function garden(): Demo {
       (fl.stem.material as THREE.ShaderMaterial).uniforms.uAlpha.value = fade;
       fl.stem.scale.set(Math.max(stemLen, 1e-3), 1, 1);
       // Open/close: an underdamped spring follows the hand's openness, each flower with its own rhythm
-      const tgt = target + Math.sin(time * 0.7 + fl.phase) * 0.04;
+      // A new flower is a closed bud for a moment before it starts to follow the bloom target
+      const tgt = Math.min(target + Math.sin(time * 0.7 + fl.phase) * 0.04, smooth(0.9, 2.6, age));
       fl.vel += ((tgt - fl.open) * fl.k - fl.vel * Math.sqrt(fl.k) * 1.1) * dt;
       fl.open = Math.min(1.05, Math.max(0, fl.open + fl.vel * dt));
       const o = fl.open;
-      fl.model.update(o, time, fl.size * grow, Q.x, Q.y);
+      fl.model.update(o, time, Math.max(fl.size * grow, 1e-3), Q.x, Q.y);
+      fl.model.nudge(fl.ang * 0.5, fl.nod);
       fl.model.setFade(fade, Math.min(1, v.wilt));
 
       // Pollen
@@ -411,9 +573,7 @@ export function garden(): Demo {
           if (nx * (p.x - body.centroid.x) + ny * (p.y - body.centroid.y) < 0) { nx = -nx; ny = -ny; }
           return stage.toWorld(p.x + (nx * off) / body.aspect, p.y + ny * off);
         });
-        const v = newVine(world[0].x, world[0].y);
-        for (const w of world.slice(1)) addPoint(v, w.x, w.y);
-        endStroke(v);
+        pendingHalo.push({ at: time + 0.15 * j + side * 0.08 + Math.random() * 0.15, pts: world, speedK: 0.8 + Math.random() * 0.4 });
       });
     }
   }
@@ -423,7 +583,7 @@ export function garden(): Demo {
     const pointer = hands.find((h) => h.gesture === 'point');
     if (pointer) {
       const w = stage.toWorld(pointer.lm[8].x, pointer.lm[8].y);
-      if (!cur) { cur = newVine(w.x, w.y); pen.set(w.x, w.y); }
+      if (!cur) { cur = newVine(w.x, w.y); cur.handDrawn = true; pen.set(w.x, w.y); }
       pen.lerp(new THREE.Vector2(w.x, w.y), 0.35);
       addPoint(cur, pen.x, pen.y);
       lastPoint = time;
@@ -442,13 +602,14 @@ export function garden(): Demo {
   }
 
   return {
-    get debug() { return { vines: vines.map((v) => ({ total: v.total, grown: v.grown, pts: v.cum.length, drawing: v.drawing, wilt: v.wilt })), cur: !!cur }; },
+    get debug() { return { vines: vines.map((v) => ({ total: v.total, grown: v.grown, pts: v.cum.length, drawing: v.drawing, wilt: v.wilt, disp: Math.max(0, ...v.ndx.map((x, i) => Math.hypot(x, v.ndy[i]))), falling: v.leaves.filter((l) => l.fall).length })), cur: !!cur, pending: pendingHalo.length }; },
     title: 'Garden',
     needsBody: true,
     guide: [
       ['Point a finger', 'a vine grows along your path'],
       ['Open your other hand', 'the flowers bloom'],
       ['Close it into a fist', 'they fold up'],
+      ['Brush a hand through', 'the plants bend and spring back'],
       ['Hold both palms open', 'vines climb around you'],
       ['Hold a V sign', 'the garden wilts away'],
     ],
@@ -517,6 +678,14 @@ export function garden(): Demo {
       const hands = f.hands.slice(0, 2);
       if (clearHold.update(hands.some((h) => h.gesture === 'victory'), f.t)) vines.forEach((v) => wiltVine(v, 1.2));
       handleInput(hands);
+      updateBrushers(hands, dt);
+      for (const p of pendingHalo.filter((x) => time >= x.at)) {
+        const v = newVine(p.pts[0].x, p.pts[0].y);
+        v.speedK = p.speedK;
+        for (const w of p.pts.slice(1)) addPoint(v, w.x, w.y);
+        endStroke(v);
+      }
+      pendingHalo = pendingHalo.filter((x) => time < x.at);
       if (haloHold.update(hands.length === 2 && hands.every((h) => h.gesture === 'open'), f.t)) growHalo();
       if (f.t - ambT > 0.4 && ctx.video.readyState >= 2) {
         ambT = f.t;

@@ -42,13 +42,14 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Clap | a wave of synchronized flashes spreads out from your hands |
 
 ### Garden
-Your fingertip draws a vine that grows along the path, sprouting leaves, curling tendrils and flowers: five-petal cups, spiralling roses and daisies. Leaves come in ovate, heart and lance shapes, folded along the midrib, with veins and backlit translucency. Petals are curved meshes with veins, translucency and a velvety sheen. Everything picks up the ambient color of your scene and casts soft shadows onto the video.
+Your fingertip draws a vine that grows along the path, sprouting leaves, curling tendrils and flowers: five-petal cups, spiralling roses and daisies. Leaves come in ovate, heart and lance shapes, folded along the midrib, with veins and backlit translucency. Petals are curved meshes with veins, translucency and a velvety sheen. Everything picks up the ambient color of your scene and casts soft shadows onto the video. Nothing is keyframed: each vine has a spring skeleton that sways in a moving wind field and bends away when your hand brushes through, leaves and flower heads swing on their own springs, leaves unfurl as the tip grows past, flowers start as buds, and wilting leaves drift down.
 
 | Gesture | Effect |
 |---|---|
 | Point a finger | a vine grows along your path; lift the finger and the tip curls up |
 | Open your other hand | the flowers bloom |
 | Close it into a fist | they fold back into buds |
+| Brush a hand through the plants | they bend aside and spring back |
 | Hold both palms open for a second | vines climb up along your outline and bloom around you |
 | Hold a V sign (or press `C`) | the garden wilts and the petals fall |
 
