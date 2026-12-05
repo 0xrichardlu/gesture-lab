@@ -3,7 +3,8 @@ import type { Frame, Hand } from '../core/gestures';
 import type { Demo, DemoCtx } from './types';
 
 const N = 350;
-const FREE = 0, PERCHED = 1, LEADER = 2, ORBIT = 3;
+const FREE = 0, PERCHED = 1, LEADER = 2, ORBIT = 3, PERCH_BODY = 4;
+const MAX_BODY_PERCH = 16;
 /** Landmarks a firefly may land on: fingertips, knuckles, wrist */
 const SLOTS = [4, 8, 12, 16, 20, 3, 7, 11, 15, 19, 6, 10, 14, 18, 0];
 const LEADERS = 11;
@@ -72,6 +73,18 @@ export function fireflies(): Demo {
   // Orbit around the person: angle, angular speed, ring radius and ring height (screen y within the body)
   const oA = new Float32Array(N), oW = new Float32Array(N), oR = new Float32Array(N), oH = new Float32Array(N);
   const layer = new Float32Array(N).fill(1);
+  // Perching on the person: x position along the top of the silhouette
+  const perchU = new Float32Array(N);
+  // Clap: when each firefly's flash is triggered by the expanding wave (-1 = none)
+  const syncAt = new Float32Array(N).fill(-1);
+  // Body stillness (smoothed centroid, screen units)
+  let csx = -1, csy = -1, bodySpeed = 0, stillFor = 0;
+  // Palms: smoothed world-space velocity for gusts; palm distance history for claps
+  const prevPalm = new Map<string, THREE.Vector3>();
+  const palmVel = new Map<string, THREE.Vector2>();
+  let palmHist: { t: number; d: number }[] = [];
+  let lastClap = -10, clapI = 0;
+  const clapPt = new THREE.Vector3();
   const handOf: (string | null)[] = new Array(N).fill(null);
   // Neighbour sums (recomputed every frame)
   const sx = new Float32Array(N), sy = new Float32Array(N), ax = new Float32Array(N), ay = new Float32Array(N);
@@ -91,7 +104,7 @@ export function fireflies(): Demo {
   let leading = false;
   const v = new THREE.Vector3();
 
-  const release = (i: number, kick = 0.6) => {
+  const release = (i: number, kick = 0.6, up = false) => {
     if (mode[i] === PERCHED && handOf[i]) {
       const slots = perches.get(handOf[i]!);
       if (slots && slotOf[i] >= 0) slots[slotOf[i]] = -1;
@@ -101,7 +114,7 @@ export function fireflies(): Demo {
     slotOf[i] = -1;
     const a = Math.random() * Math.PI * 2;
     vx[i] += Math.cos(a) * kick;
-    vy[i] += Math.abs(Math.sin(a)) * kick;
+    vy[i] += Math.abs(Math.sin(a)) * kick + (up ? kick * 1.5 : 0);
   };
 
   function releaseHand(id: string) {
@@ -180,9 +193,101 @@ export function fireflies(): Demo {
       trail = [];
       for (let i = 0; i < N; i++) if (mode[i] === LEADER) release(i, 0.3);
     }
+
+    // Swipe: a fast palm is a gust of wind along its direction, with a little swirl
+    for (const id of [...prevPalm.keys()]) if (!present.has(id)) { prevPalm.delete(id); palmVel.delete(id); }
+    for (const h of hands) {
+      const p = stage.toWorld(h.palm.x, h.palm.y);
+      const prev = prevPalm.get(h.id);
+      prevPalm.set(h.id, p);
+      if (!prev || dt <= 0) continue;
+      const vel = palmVel.get(h.id) ?? new THREE.Vector2();
+      vel.lerp(new THREE.Vector2((p.x - prev.x) / dt, (p.y - prev.y) / dt), 0.45);
+      palmVel.set(h.id, vel);
+      const sp = vel.length();
+      if (sp < 6 || h.gesture === 'fist') continue;
+      const ux = vel.x / sp, uy = vel.y / sp;
+      for (let i = 0; i < N; i++) {
+        if (mode[i] === PERCHED && handOf[i] === h.id) continue;
+        if (mode[i] === PERCHED || mode[i] === LEADER) continue;
+        const dx = px[i] - p.x, dy = py[i] - p.y;
+        // distance to the palm's recent path (a short segment behind it)
+        const along = Math.max(-1.5, Math.min(0, dx * ux + dy * uy));
+        const d = Math.hypot(dx - ux * along, dy - uy * along);
+        if (d > 3.5) continue;
+        if (mode[i] !== FREE) release(i, 0);
+        const fall = 1 - d / 3.5, k = sp * 0.35 * fall * fall * dt * 6;
+        const side = dx * -uy + dy * ux > 0 ? 1 : -1;
+        vx[i] += (ux - uy * side * 0.5) * k;
+        vy[i] += (uy + ux * side * 0.5) * k;
+        boost[i] = Math.max(boost[i], 0.25 * fall);
+      }
+    }
+
+    // Clap: both palms come together fast -> a ring of synchronized flashes spreads out
+    if (hands.length === 2) {
+      const a = stage.toWorld(hands[0].palm.x, hands[0].palm.y), b = stage.toWorld(hands[1].palm.x, hands[1].palm.y);
+      const d = a.distanceTo(b);
+      palmHist.push({ t, d });
+      palmHist = palmHist.filter((e) => t - e.t < 0.3);
+      if (d < 1.1 && t - lastClap > 0.8 && palmHist.some((e) => e.d > 2.2)) {
+        lastClap = t;
+        clapPt.copy(a).add(b).multiplyScalar(0.5);
+        clapI = 1;
+        for (let i = 0; i < N; i++) syncAt[i] = t + Math.hypot(px[i] - clapPt.x, py[i] - clapPt.y) / 6;
+        palmHist = [];
+      }
+    } else palmHist = [];
+  }
+
+  /** Perching on the person: settle on the head and shoulders while you keep still, take off when you move. */
+  function updateBodyPerch(dt: number) {
+    const { stage } = ctx;
+    const body = stage.body;
+    let count = 0;
+    for (let i = 0; i < N; i++) if (mode[i] === PERCH_BODY) count++;
+    if (!body.present) {
+      csx = -1; stillFor = 0;
+      if (count) for (let i = 0; i < N; i++) if (mode[i] === PERCH_BODY) release(i, 0.8, true);
+      return;
+    }
+    const { x, y } = body.centroid;
+    if (csx < 0) { csx = x; csy = y; }
+    const k = 1 - Math.exp(-dt * 4);
+    const nx = csx + (x - csx) * k, ny = csy + (y - csy) * k;
+    const sp = Math.hypot(nx - csx, ny - csy) / Math.max(dt, 1e-3);
+    csx = nx; csy = ny;
+    bodySpeed += (sp - bodySpeed) * Math.min(1, dt * 3);
+    if (bodySpeed > 0.6) {
+      // You moved: everyone on you takes off, flashing
+      if (count) for (let i = 0; i < N; i++) if (mode[i] === PERCH_BODY) { release(i, 1.2, true); boost[i] = 0.5; }
+      stillFor = 0;
+      return;
+    }
+    stillFor = bodySpeed < 0.25 ? stillFor + dt : Math.max(0, stillFor - dt);
+    if (stillFor < 2 || count >= MAX_BODY_PERCH || Math.random() > dt * 4) return;
+    // A spot along the top of the silhouette: mostly the head, some on the shoulders
+    const { x0, x1 } = body.bbox, mid = (x0 + x1) / 2, half = (x1 - x0) / 2;
+    const r = Math.random();
+    const u = r < 0.45 ? mid + (Math.random() - 0.5) * half * 0.45 : mid + (r < 0.72 ? -1 : 1) * half * (0.45 + Math.random() * 0.45);
+    const top = body.topAt(u);
+    if (top === null) return;
+    const tgt = stage.toWorld(u, top);
+    let best = -1, bd = 6;
+    for (let i = 0; i < N; i++) {
+      if (mode[i] !== FREE && mode[i] !== ORBIT) continue;
+      const d = Math.hypot(px[i] - tgt.x, py[i] - tgt.y);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return;
+    mode[best] = PERCH_BODY;
+    perchU[best] = u;
+    offX[best] = (Math.random() - 0.5) * 0.1;
+    offY[best] = Math.random() * 0.06;
   }
 
   return {
+    get debug() { let body = 0, orbit = 0, sp = 0; for (let i = 0; i < N; i++) { if (mode[i] === PERCH_BODY) body++; if (mode[i] === ORBIT) orbit++; sp += Math.hypot(vx[i], vy[i]); } return { body, orbit, stillFor, bodySpeed, speed: sp / N, sync: syncAt.filter((x) => x >= 0).length }; },
     title: 'Fireflies',
     needsBody: true,
     guide: [
@@ -190,7 +295,9 @@ export function fireflies(): Demo {
       ['Make a fist', 'they scatter'],
       ['Point', 'a few follow your fingertip'],
       ['Cup both hands', 'they gather into a lantern'],
-      ['Just stand there', 'some of them circle around you'],
+      ['Stay still', 'they circle you, then land on your head and shoulders'],
+      ['Swipe a hand', 'a gust blows them away'],
+      ['Clap', 'a wave of synchronized flashes'],
     ],
     init(c) {
       ctx = c;
@@ -198,7 +305,7 @@ export function fireflies(): Demo {
       c.stage.bloom.strength = 0.6;
       c.stage.bloom.radius = 0.3; // a wide radius smears hundreds of dots into a grey fog
       c.stage.bloom.threshold = 0.85; // only firefly cores glow; the lit room stays crisp
-      c.setHint('Open palm to let them land · fist to scatter · point to lead · cup both hands for a lantern');
+      c.setHint('Open palm to let them land · fist to scatter · point to lead · swipe for wind · clap to flash · cup both hands for a lantern');
 
       const hw = c.stage.worldW / 2, hh = c.stage.worldH / 2;
       pos = new Float32Array(N * 3);
@@ -283,11 +390,14 @@ export function fireflies(): Demo {
       const dt = Math.min(f.dt, 0.05);
       const hands = f.hands.slice(0, 2);
       updateHands(hands, f.t, dt);
+      updateBodyPerch(dt);
       const hw = stage.worldW / 2, hh = stage.worldH / 2;
 
       // Cupped hands: both palms open and close together -> lantern
       let lantern: { x: number; y: number; r: number } | null = null;
-      if (hands.length === 2 && hands.every((h) => h.openness > 0.5)) {
+      // (not while the palms are moving fast: that's a clap or a swipe, not cupping)
+      const handsFast = hands.some((h) => (palmVel.get(h.id)?.length() ?? 0) > 4) || f.t - lastClap < 0.8;
+      if (hands.length === 2 && !handsFast && hands.every((h) => h.openness > 0.5)) {
         const a = stage.toWorld(hands[0].palm.x, hands[0].palm.y), b = stage.toWorld(hands[1].palm.x, hands[1].palm.y);
         const d = a.distanceTo(b);
         if (d < 5) lantern = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, r: Math.max(0.5, d * 0.32) };
@@ -378,6 +488,13 @@ export function fireflies(): Demo {
             stage.toWorld(h.lm[slotOf[i]].x, h.lm[slotOf[i]].y, v);
             tx = v.x + offX[i]; ty = v.y + offY[i];
             maxV = 6;
+          } else if (m === PERCH_BODY) {
+            const top = body.topAt(perchU[i]);
+            if (top === null) { release(i, 0.6, true); continue; }
+            stage.toWorld(perchU[i], top - 0.012, v);
+            tx = v.x + offX[i] + Math.sin(f.t * 2.1 + i) * 0.02;
+            ty = v.y + offY[i] + Math.abs(Math.sin(f.t * 1.3 + i * 1.7)) * 0.03;
+            maxV = 5;
           } else if (m === ORBIT) {
             oA[i] += oW[i] * dt;
             const ry = body.bbox.y0 + (body.bbox.y1 - body.bbox.y0) * oH[i];
@@ -402,11 +519,12 @@ export function fireflies(): Demo {
         px[i] += vx[i] * dt; py[i] += vy[i] * dt;
 
         // Flashing: Kuramoto coupling, so neighbours gradually sync up; perched ones flash slower
-        const w = freq[i] * (m === PERCHED ? 0.55 : 1);
+        if (syncAt[i] >= 0 && f.t >= syncAt[i]) { phase[i] = 0; boost[i] = Math.max(boost[i], 0.5); syncAt[i] = -1; }
+        const w = freq[i] * (m === PERCHED || m === PERCH_BODY ? 0.55 : 1);
         phase[i] += (w + (cnt[i] ? (kur[i] / cnt[i]) * 0.3 : 0)) * dt;
         phase[i] -= Math.floor(phase[i]);
         boost[i] = Math.max(0, boost[i] - dt * 1.2);
-        const b = 0.14 + 0.86 * flash(phase[i]) + boost[i] + (m === PERCHED ? 0.15 : 0);
+        const b = 0.14 + 0.86 * flash(phase[i]) + boost[i] + (m === PERCHED ? 0.15 : m === PERCH_BODY ? 0.4 : 0);
         bright[i] = b;
         let z = m === FREE ? pz[i] : pz[i] * 0.1;
         if (m === ORBIT) {
@@ -419,13 +537,21 @@ export function fireflies(): Demo {
       }
 
       glowI += ((lantern ? Math.min(1.2, inLantern / 60) : 0) - glowI) * Math.min(1, dt * 3);
-      glow.visible = glowI > 0.01;
+      clapI *= Math.exp(-dt * 5);
+      glow.visible = glowI > 0.01 || clapI > 0.01;
+      let gI = glowI * (0.85 + 0.15 * Math.sin(f.t * 2.2));
       if (lantern) { glow.position.set(lantern.x, lantern.y, -0.1); glow.scale.setScalar(lantern.r * 5); }
-      glow.material.uniforms.uI.value = glowI * (0.85 + 0.15 * Math.sin(f.t * 2.2));
+      else if (clapI > 0.01) {
+        // The clap: a short burst of light that swells as it fades
+        glow.position.set(clapPt.x, clapPt.y, -0.1);
+        glow.scale.setScalar(2 + (1 - clapI) * 4);
+        gI = clapI;
+      }
+      glow.material.uniforms.uI.value = gI;
       lightGlow.visible = glow.visible;
       lightGlow.position.copy(glow.position);
       lightGlow.scale.copy(glow.scale).multiplyScalar(1.6);
-      lightGlow.material.uniforms.uI.value = glowI * 2.2;
+      lightGlow.material.uniforms.uI.value = gI * 2.2;
 
       geo.attributes.position.needsUpdate = true;
       geo.attributes.aBright.needsUpdate = true;

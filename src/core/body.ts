@@ -135,9 +135,14 @@ export class BodyField {
       const arm = Math.hypot((x - ex - vx * k) * ax, y - ey - vy * k) / 0.05;
       return Math.min(head, torso, neck, arm);
     };
+    // Evaluated on a 2x2-coarser grid and interpolated (debug-only code; it shouldn't skew the perf numbers)
+    const cw = w / 2 + 1, ch = h / 2 + 1, c = new Float32Array(cw * ch);
+    for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
+      c[j * cw + i] = 255 * Math.min(1, Math.max(0, (1.06 - shapes((i * 2) / w, (j * 2) / h)) / 0.12));
+    }
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const d = shapes((i + 0.5) / w, (j + 0.5) / h);
-      data[j * w + i] = 255 * Math.min(1, Math.max(0, (1.06 - d) / 0.12));
+      const ci = i >> 1, cj = j >> 1, a = (i & 1) * 0.5, b = (j & 1) * 0.5, k = cj * cw + ci;
+      data[j * w + i] = (c[k] * (1 - a) + c[k + 1] * a) * (1 - b) + (c[k + cw] * (1 - a) + c[k + cw + 1] * a) * b;
     }
     this.ingest({ data, w, h });
   }
@@ -183,6 +188,15 @@ export class BodyField {
       out.push({ x, y });
     }
     return out;
+  }
+
+  /** Screen y of the top of the silhouette in the column at screen x, or null if the column is empty. */
+  topAt(x: number, iso = 0.5): number | null {
+    for (let k = 0; k <= 120; k++) {
+      const y = k / 120;
+      if (this.sample(x, y) > iso) return y;
+    }
+    return null;
   }
 
   /** Points on the left/right outline at a given screen height (y). */

@@ -14,6 +14,8 @@ export interface Demo {
   guide?: [gesture: string, effect: string][];
   /** Set when the demo uses the person's silhouette (enables segmentation in the worker). */
   needsBody?: boolean;
+  /** Optional state for debugging from the console (__lab.demo.debug). */
+  readonly debug?: unknown;
   init(ctx: DemoCtx): void | Promise<void>;
   update(f: Frame): void;
   dispose?(): void;

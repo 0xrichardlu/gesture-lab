@@ -37,7 +37,9 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Make a fist | they startle, flash together and scatter |
 | Point | a small group follows your fingertip |
 | Cup both hands | they gather into a glowing lantern |
-| Just stand there | a group circles you, passing behind your head and shoulders, and lights your outline |
+| Stay still | a group circles you, passing behind your head and shoulders and lighting your outline; after a moment some land on your head and shoulders, and fly off when you move |
+| Swipe a hand | a gust of wind blows them away along the swipe |
+| Clap | a wave of synchronized flashes spreads out from your hands |
 
 ### Garden
 Your fingertip draws a vine that grows along the path, sprouting leaves, curling tendrils and flowers: five-petal cups, spiralling roses and daisies. Leaves come in ovate, heart and lance shapes, folded along the midrib, with veins and backlit translucency. Petals are curved meshes with veins, translucency and a velvety sheen. Everything picks up the ambient color of your scene and casts soft shadows onto the video.
