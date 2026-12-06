@@ -14,7 +14,7 @@
 [![Gesture Lab](public/social.jpg)](https://0xrichardlu.github.io/gesture-lab/)
 
 ### ▶ [Try it in 5 seconds](https://0xrichardlu.github.io/gesture-lab/)
-Open the link, press **Start camera** and raise a hand. No webcam? Press **Use your mouse** and play with a painted stand-in. Press **Rec** for a clip of up to 30 seconds (MP4, full, square or vertical; press again to stop early) that you can share straight from the page.
+Open the link, press **Start camera** and raise a hand. No webcam? Press **Use your mouse** and play with a painted stand-in. In Sand, step out of the frame for a moment first so it can see the room behind you. Press **Rec** for a clip of up to 30 seconds (MP4, full, square or vertical; press again to stop early) that you can share straight from the page.
 
 Best in desktop Chrome or Edge; works on recent phones too.
 
