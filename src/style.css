@@ -4,10 +4,10 @@ html, body { margin: 0; height: 100%; background: #07090a; color: #e8e4d8; font-
 
 #bar { position: fixed; top: 0; left: 0; right: 0; height: 44px; display: flex; align-items: center; gap: 18px; padding: 0 18px; z-index: 10;
   background: linear-gradient(#07090ae0, #07090a00); font-size: 13px; letter-spacing: .4px; }
-#bar .brand { color: #e9d9a8; text-decoration: none; font-weight: 600; letter-spacing: 3px; font-size: 12px; }
+#bar .brand { white-space: nowrap; flex-shrink: 0; color: #e9d9a8; text-decoration: none; font-weight: 600; letter-spacing: 3px; font-size: 12px; }
 #bar .spacer { flex: 1; }
-#demo-name { color: #b9d99a; letter-spacing: 3px; font-size: 12px; text-transform: uppercase; }
-#hint { color: #a9a596; }
+#demo-name { white-space: nowrap; flex-shrink: 0; color: #b9d99a; letter-spacing: 3px; font-size: 12px; text-transform: uppercase; }
+#hint { color: #a9a596; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-demo="home"] #rec, body[data-demo="home"] #rec-frame { display: none; }
 #rec { --p: 0; display: flex; align-items: center; gap: 7px; background: none; border: 1px solid #3a3a30; color: #d8d4c6; border-radius: 999px; padding: 3px 12px 3px 8px; font: inherit; font-size: 12px; cursor: pointer; transition: border-color .2s, color .2s; }
 #rec i { width: 12px; height: 12px; border-radius: 50%; background: #ff6b5b; box-shadow: 0 0 0 2px #07090a inset; }

@@ -44,13 +44,18 @@ void main(){
   vec3 col = c * (uDim + l);
   float a = 1.0;
   if (uCut > 0.5) {
-    float m = texture2D(uBody, vUv).r;
-    a = smoothstep(0.35, 0.75, m);
+    // Soft edge: the mask is low-res, so average a small disc (a single tap shows stair steps)
+    float m = 0.0, ring = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float an = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 8.0);
+      vec2 d = vec2(cos(an), sin(an));
+      m += texture2D(uBody, vUv + d * r * vec2(0.0035, 0.0062)).r;
+      ring += texture2D(uBody, vUv + d * vec2(0.012, 0.021)).r;
+    }
+    m /= 8.0; ring /= 8.0;
+    a = smoothstep(0.3, 0.75, m);
     // Rim: the band just inside the silhouette edge catches extra light, like light wrapping around a body
-    float e = 0.012;
-    float mn = min(min(texture2D(uBody, vUv + vec2(e, 0.0)).r, texture2D(uBody, vUv - vec2(e, 0.0)).r),
-                   min(texture2D(uBody, vUv + vec2(0.0, e * 1.78)).r, texture2D(uBody, vUv - vec2(0.0, e * 1.78)).r));
-    float rim = clamp((m - mn) * 2.5, 0.0, 1.0);
+    float rim = clamp((m - ring) * 2.2, 0.0, 1.0) * a;
     col += l * rim * uRim;
   }
   gl_FragColor = vec4(col, a);

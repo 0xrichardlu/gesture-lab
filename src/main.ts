@@ -122,7 +122,7 @@ async function boot(source: Source) {
   Object.assign(window, { __lab: lab });
   setLoading(null);
 
-  const ctx: DemoCtx = { stage, hud: stage.hud, video, setHint: (t) => ($('hint').textContent = t) };
+  const ctx: DemoCtx = { stage, hud: stage.hud, video, setHint: (t) => { const h = $('hint'); h.textContent = t; h.title = t; } };
   let demo: Demo = home();
   let demoId = '';
   let mode = 1;
