@@ -35,7 +35,13 @@ void main(){
   vec2 s = vec2(vUv.x, 1.0 - vUv.y);       // screen coords, y down
   vec2 vid = vec2(1.0 - vUv.x, vUv.y);     // the video is mirrored on screen
   vec3 c = texture2D(uVideo, vid).rgb;
-  float person = smoothstep(0.3, 0.7, texture2D(uBody, vid).r) * uBodyOn;
+  // You (the person mask), with a soft edge: the mask is low-res, and a sharp threshold looks cut out
+  float pm = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float an = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 8.0);
+    pm += texture2D(uBody, vid + vec2(cos(an), sin(an)) * r * vec2(0.005 / uAspect, 0.005)).r;
+  }
+  float person = smoothstep(0.2, 0.8, pm / 8.0) * uBodyOn;
 
   // Body shadow: which screen point casts onto this spot of the wall (inverse projection), softened
   vec2 p = (uLight + (s * a - uLight) / uK) / a;
