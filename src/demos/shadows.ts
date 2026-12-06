@@ -40,28 +40,36 @@ void main(){
   // Body shadow: which screen point casts onto this spot of the wall (inverse projection), softened
   vec2 p = (uLight + (s * a - uLight) / uK) / a;
   p.y = min(p.y, 0.985);                   // whoever is cut off by the bottom edge continues below it
+  // The body is far from the wall, so its shadow has a wide penumbra (this also hides the low-res mask)
   float bs = 0.0;
-  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
-    bs += bodyAt(p + vec2(float(i), float(j)) * vec2(0.006, 0.0105));
-  bs = smoothstep(0.3, 0.75, bs / 9.0) * uBodyOn;
+  for (int i = 0; i < 16; i++) {
+    float a = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 16.0);
+    bs += bodyAt(p + vec2(cos(a), sin(a)) * r * vec2(0.016 / uAspect, 0.016));
+  }
+  bs = smoothstep(0.25, 0.8, bs / 16.0) * uBodyOn;
   if (p.x < 0.0 || p.x > 1.0) bs = 0.0;
 
   // Hand shadows and lights from the canvas, with a soft penumbra
   vec2 hs = vec2(0.0);
-  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
-    hs += texture2D(uShadow, vUv + vec2(float(i), float(j)) * uShadowTexel * uPen).rg;
-  hs /= 9.0;
+  for (int i = 0; i < 12; i++) {
+    float a = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 12.0);
+    hs += texture2D(uShadow, vUv + vec2(cos(a), sin(a)) * r * uShadowTexel * uPen * 1.6).rg;
+  }
+  hs /= 12.0;
   vec3 sharp = texture2D(uShadow, vUv).rgb;
   float glow = sharp.g, ember = sharp.b;
 
   float sh = clamp(max(bs, hs.r) * (1.0 - glow), 0.0, 1.0) * (1.0 - person);
 
-  // Fire light: warm, brighter towards the bottom, flickering; the shadow blocks it (cool ambient remains)
-  float d = length((s - vec2(0.5, 1.2)) * a);
-  float beam = (0.18 + 0.95 * smoothstep(1.75, 0.15, d)) * uFlicker;
-  vec3 warm = vec3(1.0, 0.58, 0.28);
-  vec3 light = vec3(0.05, 0.065, 0.11) + warm * beam * (1.0 - sh * 0.96);
-  vec3 col = c * light * 1.35;
+  // Fire light: a warm point light below the frame with inverse-square-ish falloff, flickering.
+  // Shadows block only the fire; what remains is a faint, neutral night ambient (no blue tint).
+  float d = length((s - vec2(uLight.x / uAspect, 1.2)) * a);
+  float beam = uFlicker * 0.85 / (0.42 + d * d * 0.9);
+  vec3 warm = vec3(1.0, 0.62, 0.32);
+  vec3 light = vec3(0.035, 0.037, 0.045) + warm * beam * (1.0 - sh);
+  vec3 col = c * light * 1.3;
+  // Your body is lit from below: a warm rim along its lower edges
+  col += c * warm * person * smoothstep(0.2, 1.0, s.y) * 0.25 * uFlicker;
   col += vec3(1.0, 0.85, 0.6) * glow * 1.25 * (1.0 - person);   // eyes (on the wall, so behind you)
   col += vec3(1.0, 0.45, 0.12) * ember * 1.4;  // embers
   gl_FragColor = vec4(col, 1.0);
@@ -77,9 +85,11 @@ interface Pose {
   eye: { x: number; y: number };
   s: number;
   dir: 1 | -1;
+  hands: Hand[];                // the hands making the pose (for the snapshot on release)
 }
 
 interface Ember { x: number; y: number; vx: number; vy: number; life: number; r: number }
+interface Sprite { img: HTMLCanvasElement; ox: number; oy: number }
 
 export function shadows(): Demo {
   let ctx: DemoCtx;
@@ -95,7 +105,8 @@ export function shadows(): Demo {
   scene.add(quad);
 
   const poses = new Map<string, Pose>();
-  let critters: Critter[] = [];
+  type Live = Critter & { sprite?: Sprite; eyeOff?: XY; dir0?: 1 | -1 };
+  let critters: Live[] = [];
   let embers: Ember[] = [];
   let lightX = 0.5;
   let time = 0;
@@ -109,37 +120,69 @@ export function shadows(): Demo {
   const mix = (a: Pt, b: Pt, t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: 0 });
 
   // ---- Hand silhouettes from landmarks
+  // Finger chains with their half-width at the base (fraction of hand scale); fingers taper to ~65% at the tip
   const CHAINS: [number[], number][] = [
-    [[1, 2, 3, 4], 0.24], [[5, 6, 7, 8], 0.2], [[9, 10, 11, 12], 0.2], [[13, 14, 15, 16], 0.19], [[17, 18, 19, 20], 0.16],
+    [[1, 2, 3, 4], 0.13], [[5, 6, 7, 8], 0.1], [[9, 10, 11, 12], 0.105], [[13, 14, 15, 16], 0.098], [[17, 18, 19, 20], 0.085],
   ];
-  function drawHand(h: Hand) {
+  type XY = { x: number; y: number };
+  /** A tapered capsule from a (radius ra) to b (radius rb): the hull of two circles */
+  function capsule(gc: CanvasRenderingContext2D, a: XY, b: XY, ra: number, rb: number) {
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    gc.beginPath(); gc.arc(a.x, a.y, ra, 0, Math.PI * 2); gc.fill();
+    gc.beginPath(); gc.arc(b.x, b.y, rb, 0, Math.PI * 2); gc.fill();
+    if (d < 1e-3) return;
+    const nx = -dy / d, ny = dx / d;
+    gc.beginPath();
+    gc.moveTo(a.x + nx * ra, a.y + ny * ra); gc.lineTo(b.x + nx * rb, b.y + ny * rb);
+    gc.lineTo(b.x - nx * rb, b.y - ny * rb); gc.lineTo(a.x - nx * ra, a.y - ny * ra);
+    gc.fill();
+  }
+  function drawHand(gc: CanvasRenderingContext2D, h: Hand, arm = true) {
     const P = h.lm.map(proj);
     const u = h.scale * K * CH; // hand scale in canvas px
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    // Forearm: from the wrist away from the knuckles, slightly wider towards the elbow
-    const w = P[0], dx = P[0].x - P[9].x, dy = P[0].y - P[9].y, dl = Math.hypot(dx, dy) || 1;
-    const nx = -dy / dl, ny = dx / dl, L = 2.4 * u;
-    g.beginPath();
-    g.moveTo(w.x + nx * 0.3 * u, w.y + ny * 0.3 * u);
-    g.lineTo(w.x + (dx / dl) * L + nx * 0.42 * u, w.y + (dy / dl) * L + ny * 0.42 * u);
-    g.lineTo(w.x + (dx / dl) * L - nx * 0.42 * u, w.y + (dy / dl) * L - ny * 0.42 * u);
-    g.lineTo(w.x - nx * 0.3 * u, w.y - ny * 0.3 * u);
-    g.fill();
-    // Palm
-    g.lineWidth = 0.22 * u;
-    g.beginPath();
-    for (const [k, i] of [0, 1, 2, 5, 9, 13, 17].entries()) (k ? g.lineTo(P[i].x, P[i].y) : g.moveTo(P[i].x, P[i].y));
-    g.closePath(); g.fill(); g.stroke();
-    // Fingers, from their knuckle (thumb from its base)
-    for (const [chain, wd] of CHAINS) {
-      g.lineWidth = wd * u;
-      g.beginPath();
-      const first = chain[0] === 1 ? P[1] : P[chain[0]];
-      g.moveTo(first.x, first.y);
-      for (const i of chain.slice(1)) g.lineTo(P[i].x, P[i].y);
-      g.stroke();
+    gc.lineJoin = 'round';
+    if (arm) {
+      // Forearm: from the wrist away from the knuckles, widening towards the elbow
+      const w = P[0], dx = P[0].x - P[9].x, dy = P[0].y - P[9].y, dl = Math.hypot(dx, dy) || 1;
+      capsule(gc, w, { x: w.x + (dx / dl) * 2.6 * u, y: w.y + (dy / dl) * 2.6 * u }, 0.27 * u, 0.4 * u);
     }
+    // Palm, with the thumb's fleshy base, and the webbing between the fingers' first segments
+    gc.lineWidth = 0.16 * u;
+    gc.beginPath();
+    const outline = [P[0], mixP(P[1], P[2], 0.6), P[2], P[5], mixP(P[5], P[6], 0.3), mixP(P[9], P[10], 0.3), mixP(P[13], P[14], 0.3), mixP(P[17], P[18], 0.25), P[17]];
+    outline.forEach((q, k) => (k ? gc.lineTo(q.x, q.y) : gc.moveTo(q.x, q.y)));
+    gc.closePath(); gc.fill(); gc.stroke();
+    // Fingers: tapered segments, joint by joint
+    for (const [chain, wd] of CHAINS) {
+      const pts = chain[0] === 1 ? chain : [chain[0], ...chain.slice(1)];
+      for (let k = 0; k < pts.length - 1; k++) {
+        const ra = wd * u * (1 - 0.12 * k), rb = wd * u * (1 - 0.12 * (k + 1));
+        capsule(gc, P[pts[k]], P[pts[k + 1]], ra, rb);
+      }
+    }
+  }
+  const mixP = (a: XY, b: XY, t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+  /**
+   * Snapshot of the posed hands' shadow (no forearm), so the creature that runs away is your own shadow.
+   * Returns a red silhouette canvas and the offset of `at` inside it.
+   */
+  function snapshot(hands: Hand[], at: XY): Sprite | null {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, u = 0;
+    for (const h of hands) {
+      u = Math.max(u, h.scale * K * CH);
+      for (const q of h.lm.map(proj)) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    }
+    const m = 0.3 * u;
+    const w = Math.ceil(x1 - x0 + 2 * m), hgt = Math.ceil(y1 - y0 + 2 * m);
+    if (!(w > 4 && hgt > 4) || w > CW * 1.5) return null;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = hgt;
+    const gc = c.getContext('2d')!;
+    gc.fillStyle = gc.strokeStyle = '#f00';
+    gc.translate(m - x0, m - y0);
+    for (const h of hands) drawHand(gc, h, false);
+    return { img: c, ox: at.x - (x0 - m), oy: at.y - (y0 - m) };
   }
 
   // ---- Pose recognition
@@ -175,7 +218,12 @@ export function shadows(): Demo {
       p.lost += dt;
       if (p.lost > 0.2) {
         // Let go: an awake shadow jumps off the hand and lives on its own
-        if (p.alive) critters.push(newCritter(p.kind, p.at.x, p.at.y, p.s, p.dir));
+        if (p.alive) {
+          const c = newCritter(p.kind, p.at.x, p.at.y, p.s, p.dir) as Live;
+          const sp = snapshot(p.hands, p.at);
+          if (sp) { c.sprite = sp; c.eyeOff = { x: (p.eye.x - p.at.x) * p.dir, y: p.eye.y - p.at.y }; c.dir0 = p.dir; }
+          critters.push(c);
+        }
         poses.delete(key);
       }
     }
@@ -190,7 +238,7 @@ export function shadows(): Demo {
       const head = proj(mix(a.lm[4], b.lm[4], 0.5));
       const body = proj(mix(a.palm, b.palm, 0.5));
       const s = (a.scale + b.scale) * K * CH * 1.3;
-      return { at: body, eye: { x: head.x, y: head.y + 0.05 * s }, s, dir: head.x > body.x ? 1 : -1 };
+      return { at: body, eye: { x: head.x, y: head.y + 0.05 * s }, s, dir: head.x > body.x ? 1 : -1, hands: [a, b] };
     });
     for (const h of hands) {
       const free = !inPair.has(h.id);
@@ -198,12 +246,12 @@ export function shadows(): Demo {
       track('rabbit:' + h.id, 'rabbit', free && rabbitPose(h), dt, () => {
         const eye = proj(mix(h.palm, h.lm[5], 0.55));
         const dir: 1 | -1 = h.lm[5].x > h.lm[17].x ? 1 : -1;
-        return { at: proj(h.palm), eye, s: u * 1.7, dir };
+        return { at: proj(h.palm), eye, s: u * 1.7, dir, hands: [h] };
       });
       track('dog:' + h.id, 'dog', free && dogPose(h), dt, () => {
         const eye = proj(mix(mix(h.lm[5], h.lm[6], 0.6), mix(h.lm[9], h.lm[10], 0.6), 0.45));
         const dir: 1 | -1 = h.lm[9].x > h.lm[0].x ? 1 : -1;
-        return { at: proj(h.palm), eye, s: u * 1.8, dir };
+        return { at: proj(h.palm), eye, s: u * 1.8, dir, hands: [h] };
       });
     }
     // Poses whose hand left the frame count as let go
@@ -228,6 +276,46 @@ export function shadows(): Demo {
     const c = newCritter(kind, at.x, at.y, s, Math.random() < 0.5 ? 1 : -1);
     critters.push(c);
     burst(at.x, at.y, 10);
+  }
+
+  /** Your own shadow, animated: a rabbit hops (squash and stretch), a dog trots, a bird flaps its two hands */
+  function drawSprite(c: Live): { x: number; y: number; r: number } {
+    const sp = c.sprite!, flip = c.dir * c.dir0!;
+    let ty = 0, rot = 0, sx = 1, sy = 1;
+    if (c.kind === 'rabbit') {
+      const p = c.pause > 0 ? 0 : c.phase % 1, air = Math.sin(Math.PI * p);
+      ty = -air * 0.45 * c.s; rot = -0.22 * Math.cos(Math.PI * p) * air;
+      const land = c.pause > 0 ? 0 : Math.max(0, 1 - p * 6) + Math.max(0, p * 6 - 5); // squash at take-off and landing
+      sx = 1 + 0.12 * land - 0.06 * air; sy = 1 - 0.12 * land + 0.08 * air;
+    } else if (c.kind === 'dog') {
+      const walking = c.pause <= 0;
+      ty = walking ? -Math.abs(Math.sin(c.phase * Math.PI * 2)) * 0.05 * c.s : 0;
+      rot = walking ? Math.sin(c.phase * Math.PI * 2) * 0.05 : (c.bark > 0 ? Math.sin(c.bark * 22) * 0.06 : 0);
+    } else {
+      ty = Math.sin(c.phase * Math.PI * 2) * 0.04 * c.s;
+    }
+    g.save();
+    g.globalAlpha = c.fade;
+    g.translate(c.x, c.y + ty);
+    g.rotate(rot * c.dir);
+    g.scale(flip * sx, sy);
+    if (c.kind === 'bird') {
+      // Two halves (one per hand), flapping around the body
+      const f = Math.sin(c.phase * Math.PI * 2) * 0.45, W = sp.img.width, H = sp.img.height, cx = sp.ox;
+      for (const side of [-1, 1]) {
+        g.save();
+        g.rotate(side * -f);
+        const sx0 = side < 0 ? 0 : cx, sw = side < 0 ? cx : W - cx;
+        if (sw > 1) g.drawImage(sp.img, sx0, 0, sw, H, sx0 - sp.ox, -sp.oy, sw, H);
+        g.restore();
+      }
+    } else {
+      g.drawImage(sp.img, -sp.ox, -sp.oy);
+    }
+    const m = g.getTransform();
+    g.restore();
+    const e = new DOMPoint(c.eyeOff!.x * c.dir0!, c.eyeOff!.y).matrixTransform(m);
+    return { x: e.x, y: e.y, r: c.s * 0.03 };
   }
 
   function eye(x: number, y: number, r: number, open: number) {
@@ -320,11 +408,11 @@ export function shadows(): Demo {
       g.clearRect(0, 0, CW, CH);
       g.fillStyle = '#f00';
       g.strokeStyle = '#f00';
-      for (const h of f.hands) drawHand(h);
+      for (const h of f.hands) drawHand(g, h);
       const eyes: [number, number, number, number][] = [];
       for (const c of critters) {
         g.fillStyle = `rgba(255,0,0,${c.fade})`;
-        const e = drawCritter(g, c);
+        const e = c.sprite ? drawSprite(c) : drawCritter(g, c);
         eyes.push([e.x, e.y, e.r, c.fade]);
       }
       g.globalCompositeOperation = 'lighter';

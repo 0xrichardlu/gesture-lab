@@ -229,11 +229,12 @@ void main(){
     col = mix(bg, smoke, k * 0.85);
   } else {
     // Light: thin trails glow a deep saturated hue, denser ones brighten, only the cores go white-hot
-    vec3 bg = clarity(vid(vUv)) * 0.38;
+    vec3 bg = clarity(vid(vUv)) * 0.3;
     vec3 hue = amt > 1e-4 ? d.rgb / amt : vec3(0.0);
     hue = pow(hue, vec3(1.6)); // deepen: thin light is a saturated colour, not a pastel
-    vec3 e = hue * (1.0 - exp(-amt * 1.2)) * 1.25;
-    e = mix(e, vec3(1.0, 0.97, 0.92) * 1.5, smoothstep(2.0, 4.5, amt) * 0.45);
+    // HDR emission: bright enough to bloom, so it reads as light rather than paint
+    vec3 e = hue * (1.0 - exp(-amt * 1.4)) * 2.1;
+    e = mix(e, vec3(1.0, 0.97, 0.92) * 2.6, smoothstep(1.4, 4.0, amt) * 0.5);
     col = bg * (1.0 + hue * (1.0 - exp(-amt)) * 0.4) + e; // the glow also lights up the scene behind it
   }
   gl_FragColor = vec4(col, 1.0);
@@ -390,8 +391,8 @@ export function ink(): Demo {
     mode = m;
     viewMat.uniforms.uMode.value = m;
     // Light mode glows: let the bloom see the bright ink
-    ctx.stage.bloom.threshold = m === 2 ? 1.0 : 1.2;
-    ctx.stage.bloom.strength = m === 2 ? 0.55 : 0.25;
+    ctx.stage.bloom.threshold = m === 2 ? 0.9 : 1.2;
+    ctx.stage.bloom.strength = m === 2 ? 0.85 : 0.25;
     ctx.setHint(`${MODES[m].name} · sweep a finger · push a palm · pinch for a drop · 1 / 2 / 3 change the look · Space to clear`);
   }
 

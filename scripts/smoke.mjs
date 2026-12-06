@@ -33,7 +33,7 @@ page.on('pageerror', (e) => problems.push(`[${current}] page error: ${e.message}
 page.on('response', (r) => { if (r.status() >= 400) problems.push(`[${current}] HTTP ${r.status()} ${r.url()}`); });
 page.on('console', (m) => {
   if (m.type() === 'error' && /Failed to load resource/.test(m.text())) return; // reported with its URL above
-  if (/^(INFO|WARNING|[IW]d{4})/.test(m.text())) return; // MediaPipe logs info lines through console.error
+  if (/^(INFO|WARNING|[IW]\d{4})/.test(m.text())) return; // MediaPipe logs info lines through console.error
   else if (m.type() === 'error') problems.push(`[${current}] console error: ${m.text()}`);
 });
 
