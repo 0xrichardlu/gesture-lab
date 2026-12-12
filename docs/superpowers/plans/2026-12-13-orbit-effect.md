@@ -1,0 +1,66 @@
+# Orbit Effect Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Steps use checkbox syntax for tracking.
+
+**Goal:** Add the interactive Orbit effect as the seventh public demo and publish it to GitHub Pages.
+
+**Architecture:** Keep force, burst, and clap-detection math in a small pure TypeScript module using typed arrays. Render the 512 particles in one Three.js point cloud, and connect gestures through the existing `Demo`/`Stage` interfaces without changing those interfaces.
+
+**Tech Stack:** TypeScript, Three.js, Node test runner, Playwright smoke.
+
+**Spec:** `docs/superpowers/specs/2026-12-13-orbit-design.md`
+
+## Global Constraints
+
+- Add no dependencies and do not change `Demo` or `DemoCtx`.
+- Do not modify the existing Water or Shadows implementations.
+- Keep camera/video visible and layer Orbit around the existing person cutout.
+- Use exactly 512 particles; clamp simulation `dt` to 0.05 seconds.
+- Use the approved gesture mapping and 1.2-second supernova cooldown.
+
+## Review Focus
+
+- Coincident particle and gravity-well positions: forces remain finite and bounded (Task 1).
+- Zero, negative, non-finite, and long frame deltas: particle state remains finite (Task 1).
+- Slow hand convergence and repeated fast convergence during cooldown: only an eligible clap bursts (Task 1).
+- Hand loss while a well is active: the well fades out without teleporting particles (Task 2).
+- Mouse/touch synthetic controls and missing camera: route still renders and remains interactive (Task 3).
+
+---
+
+### Task 1: Orbit physics
+
+**Files:** Create `src/demos/orbit-physics.ts`; create `scripts/orbit-physics.test.mjs`; modify `package.json`.
+
+**Interfaces:** Export `OrbitParticles` with `x`, `y`, `vx`, `vy`, `phase: Float32Array`; `GravityWell` with `x`, `y`, `strength: number`; `stepOrbit(particles: OrbitParticles, wells: readonly GravityWell[], dt: number): void`; `burstOrbit(particles: OrbitParticles, x: number, y: number, impulse: number): void`; and `ClapDetector.update(distance: number, time: number): boolean` plus `ClapDetector.trigger(time: number): boolean` for pointer pinch.
+
+- [x] Write failing tests for attraction vs. repulsion direction, burst direction, bounded finite updates for `dt` at 0/negative/large values and coincident coordinates, and clap threshold/cooldown.
+- [x] Run `node --experimental-strip-types --test scripts/orbit-physics.test.mjs`; confirmed the stub failed 4 behavior assertions.
+- [x] Implement the typed-array physics and detector with the spec thresholds, bounded velocity, and deterministic burst directions.
+- [x] Re-run the focused test; all 6 cases pass.
+- [x] Add the test file to `test:perf` and run `npm run test:perf` (19/19 passed).
+- [ ] Commit as `Add tested Orbit particle physics`.
+
+### Task 2: Orbit rendering and gesture loop
+
+**Files:** Create `src/demos/orbit.ts`.
+
+**Interfaces:** Consume `stepOrbit`, `burstOrbit`, and `ClapDetector` from Task 1; export `orbit(): Demo` for the registry.
+
+- [ ] Render 512 seeded particles and a central star using a single dynamic `THREE.Points` geometry with glow shader and existing bloom.
+- [ ] Implement idle elliptical motion, at most two hand wells, smooth 0.35-second well fade, open-palm attraction, fist repulsion, and the tested clap burst.
+- [ ] Set `needsBody: true`; layer the point cloud behind the person cutout and in front of it with the existing render-order pattern.
+- [ ] Implement disposal for geometry, buffers, materials, and any render targets; use no render target unless the final visual requires it.
+- [ ] Commit as `Build the Orbit interactive effect` after the route smoke test passes.
+
+### Task 3: Registration, preview, docs, and release
+
+**Files:** Modify `src/effects.ts`, `src/demos/home.ts`, `README.md`, `README_zh.md`, and `package.json` as needed.
+
+- [ ] Register `{ id: 'orbit', title: 'Orbit', ... }` after the six public effects, with the approved gesture copy.
+- [ ] Add an animated deep-space card preview matching the in-demo palette.
+- [ ] Document Orbit controls in both READMEs.
+- [ ] Run `npm run test:perf`, `npm run build`, and `npm run smoke`; confirm route, pointer gestures, and no console/page errors.
+- [ ] Review the final diff to ensure Water, Shadows, and shared stage behavior were not modified; run `git diff --check`.
+- [ ] Commit as `Add Orbit cosmic gravity effect` and push the verified commit to `main` to publish Pages.
+- [ ] Confirm the Pages workflow succeeds and the live `#/orbit` route loads the current effect bundle.
