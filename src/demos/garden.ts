@@ -32,13 +32,13 @@ void main(){ vA = aA; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSi
 const softFrag = /* glsl */ `varying float vA; uniform vec3 uColor;
 void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(uColor * exp(-d*d*6.0) * vA, 1.0); }`;
 
-interface Tendril { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; s: number; side: number; size: number; born: number; phase: number }
+interface Tendril { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; s: number; pathIndex: number; side: number; size: number; born: number; phase: number }
 interface Leaf {
-  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; shadow: THREE.Mesh; s: number; side: number; size: number; born: number; phase: number; tilt: number; roll: number;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; shadow: THREE.Mesh; s: number; pathIndex: number; side: number; size: number; born: number; phase: number; tilt: number; roll: number;
   ang: number; angV: number; fallAt: number; fall?: { vx: number; vy: number; spin: number };
 }
 interface Flower {
-  model: FlowerModel; stem: THREE.Mesh; s: number; side: number; size: number; born: number; phase: number;
+  model: FlowerModel; stem: THREE.Mesh; s: number; pathIndex: number; side: number; size: number; born: number; phase: number;
   open: number; vel: number; k: number; falling?: { v: THREE.Vector2; spin: number }[];
   ang: number; angV: number; nod: number; nodV: number;
 }
@@ -46,6 +46,7 @@ interface Vine {
   path: number[]; cum: number[]; total: number; grown: number; drawing: boolean;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; shadow: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   pos: Float32Array; perp: Float32Array; sArr: Float32Array; dist: Float32Array; leafShadowMat: THREE.ShaderMaterial;
+  ribbonCenters: Float32Array; ribbonDistances: Float32Array;
   leaves: Leaf[]; flowers: Flower[]; tendrils: Tendril[]; nextLeaf: number; nextFlower: number; nextTendril: number; side: number; leafSet: number;
   seed: number; wilt: number; wiltSpeed: number; dark: THREE.Color; light: THREE.Color;
   /** Spring skeleton: one node every NODE_GAP of arc length (node 0 = the root, fixed) */
@@ -88,13 +89,22 @@ export function garden(): Demo {
 
   // ---------- Path sampling ----------
   /** Point at arc length s on the drawn path (no motion), written to out; returns the tangent angle */
-  function rest(v: Vine, s: number, out: THREE.Vector2) {
+  function rest(v: Vine, s: number, out: THREE.Vector2, cursor?: { pathIndex: number }) {
     const { cum, path } = v;
     const n = cum.length;
     if (n < 2) { out.set(path[0], path[1]); return 0; }
     s = Math.min(Math.max(s, 0), cum[n - 1]);
-    let lo = 0, hi = n - 1;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= s) lo = mid; else hi = mid; }
+    let lo: number, hi: number;
+    if (cursor) {
+      lo = Math.min(n - 2, Math.max(0, cursor.pathIndex));
+      while (lo > 0 && cum[lo] > s) lo--;
+      while (lo < n - 2 && cum[lo + 1] <= s) lo++;
+      hi = lo + 1;
+      cursor.pathIndex = lo;
+    } else {
+      lo = 0; hi = n - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= s) lo = mid; else hi = mid; }
+    }
     const seg = cum[hi] - cum[lo] || 1;
     const f = (s - cum[lo]) / seg;
     const x0 = path[lo * 2], y0 = path[lo * 2 + 1], x1 = path[hi * 2], y1 = path[hi * 2 + 1];
@@ -102,8 +112,8 @@ export function garden(): Demo {
     return Math.atan2(y1 - y0, x1 - x0);
   }
   /** Point at arc length s including the plant's motion (skeleton springs + growing-tip sway); returns the tangent angle */
-  function sample(v: Vine, s: number, out: THREE.Vector2) {
-    const a = rest(v, s, out);
+  function sample(v: Vine, s: number, out: THREE.Vector2, cursor?: { pathIndex: number }) {
+    const a = rest(v, s, out, cursor);
     dispAt(v, s, out);
     return a;
   }
@@ -221,6 +231,7 @@ export function garden(): Demo {
     scene.add(shadow, mesh);
     const v: Vine = {
       path: [x, y], cum: [0], total: 0, grown: 0, drawing: true, mesh, shadow, pos, perp, sArr, dist, leafShadowMat: leafShadowMaterial(),
+      ribbonCenters: new Float32Array(MAXP * 2), ribbonDistances: new Float32Array(MAXP),
       leaves: [], flowers: [], tendrils: [], nextLeaf: 0.3, nextFlower: 0.9 + Math.random() * 0.5, nextTendril: 0.8 + Math.random(),
       side: Math.random() < 0.5 ? 1 : -1, leafSet: (Math.random() * LEAF_SHAPES.length) | 0,
       seed: Math.random() * 100, wilt: 0, wiltSpeed: 0, dark, light,
@@ -251,7 +262,7 @@ export function garden(): Demo {
     shadow.scale.setScalar(0);
     scene.add(shadow, mesh);
     v.side = -v.side;
-    v.leaves.push({ mesh, shadow, s, side: v.side, size: (0.52 + Math.random() * 0.26) * (back ? 0.9 : 1) * (v.leafSet === 2 ? 0.85 : 1), born: -1, phase: Math.random() * 6,
+    v.leaves.push({ mesh, shadow, s, pathIndex: 0, side: v.side, size: (0.52 + Math.random() * 0.26) * (back ? 0.9 : 1) * (v.leafSet === 2 ? 0.85 : 1), born: -1, phase: Math.random() * 6,
       tilt: 0.7 + Math.random() * 0.45, roll: (0.25 + Math.random() * 0.45) * (Math.random() < 0.5 ? 1 : -1),
       ang: 0, angV: 0, fallAt: 99 });
   }
@@ -264,7 +275,7 @@ export function garden(): Demo {
     mesh.frustumCulled = false;
     mesh.visible = false;
     scene.add(mesh);
-    v.tendrils.push({ mesh, s, side: -v.side, size: 0.9 + Math.random() * 0.5, born: -1, phase: Math.random() * 6 });
+    v.tendrils.push({ mesh, s, pathIndex: 0, side: -v.side, size: 0.9 + Math.random() * 0.5, born: -1, phase: Math.random() * 6 });
   }
 
   function addFlower(v: Vine, s: number) {
@@ -278,7 +289,7 @@ export function garden(): Demo {
     model.shadow.visible = false;
     scene.add(stem, model.shadow, model.group);
     const k = 7 + Math.random() * 6;
-    v.flowers.push({ model, stem, s, side: v.side, size: 0.6 + Math.random() * 0.2, born: -1, phase: Math.random() * 6, open: 0, vel: 0, k, ang: 0, angV: 0, nod: 0, nodV: 0 });
+    v.flowers.push({ model, stem, s, pathIndex: 0, side: v.side, size: 0.6 + Math.random() * 0.2, born: -1, phase: Math.random() * 6, open: 0, vel: 0, k, ang: 0, angV: 0, nod: 0, nodV: 0 });
   }
 
   function pushPoint(v: Vine, x: number, y: number) {
@@ -367,16 +378,15 @@ export function garden(): Demo {
     const { cum, path, pos, perp, sArr, dist } = v;
     const g = v.grown;
     // Samples: every path point with cum <= grown, plus an interpolated point at grown
-    const pts: number[] = [];
-    const ss: number[] = [];
+    const { ribbonCenters: pts, ribbonDistances: ss } = v;
+    let m = 0;
     for (let i = 0; i < cum.length && cum[i] < g; i++) {
       P.set(path[i * 2], path[i * 2 + 1]);
       dispAt(v, cum[i], P);
-      pts.push(P.x, P.y); ss.push(cum[i]);
+      pts[m * 2] = P.x; pts[m * 2 + 1] = P.y; ss[m] = cum[i]; m++;
     }
     sample(v, g, P);
-    pts.push(P.x, P.y); ss.push(g);
-    const m = ss.length;
+    pts[m * 2] = P.x; pts[m * 2 + 1] = P.y; ss[m] = g; m++;
     if (m < 2) { v.mesh.geometry.setDrawRange(0, 0); return; }
     for (let i = 0; i < m; i++) {
       const a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1);
@@ -385,8 +395,11 @@ export function garden(): Demo {
       const u = ss[i] / Math.max(g, 0.01);
       const w = VINE_W * (0.3 + 0.7 * Math.pow(1 - u, 0.8)) * Math.min(1, (g - ss[i]) / 0.25 + 0.15) * (1 - v.wilt * 0.3);
       const x = pts[i * 2], y = pts[i * 2 + 1];
-      pos.set([x - ty * w, y + tx * w, 0, x + ty * w, y - tx * w, 0], i * 6);
-      perp.set([-ty, tx, -ty, tx], i * 4); // side vertices = center ± perp·w (aAcross = +1 / -1)
+      const p = i * 6;
+      pos[p] = x - ty * w; pos[p + 1] = y + tx * w; pos[p + 2] = 0;
+      pos[p + 3] = x + ty * w; pos[p + 4] = y - tx * w; pos[p + 5] = 0;
+      const q = i * 4;
+      perp[q] = -ty; perp[q + 1] = tx; perp[q + 2] = -ty; perp[q + 3] = tx; // side vertices = center ± perp·w (aAcross = +1 / -1)
       sArr[i * 2] = sArr[i * 2 + 1] = u;
       dist[i * 2] = dist[i * 2 + 1] = ss[i];
     }
@@ -436,7 +449,7 @@ export function garden(): Demo {
         l.shadow.visible = false;
         continue;
       }
-      const a = sample(v, l.s, P);
+      const a = sample(v, l.s, P, l);
       // Unfurl: starts small, curled edge-on and lying along the stem, then opens out (no overshoot)
       const p = easeOutCubic((time - l.born) / 1.2);
       const tilt = 0.1 + (l.tilt - 0.1) * p;
@@ -462,7 +475,7 @@ export function garden(): Demo {
 
     for (const t of v.tendrils) {
       if (t.born < 0) { if (v.grown >= t.s) { t.born = time; t.mesh.visible = true; } else continue; }
-      const a = sample(v, t.s, P);
+      const a = sample(v, t.s, P, t);
       t.mesh.position.set(P.x, P.y, 0.02);
       t.mesh.rotation.z = a + t.side * 0.6 + Math.sin(time * 1.2 + t.phase) * 0.08 - v.wilt * 0.6 * t.side;
       t.mesh.scale.set(t.size, t.size * t.side, 1);
@@ -486,7 +499,7 @@ export function garden(): Demo {
         continue;
       }
       if (fl.born < 0) { if (v.grown >= fl.s) { fl.born = time; fl.stem.visible = fl.model.shadow.visible = true; } else continue; }
-      const a = sample(v, fl.s, P);
+      const a = sample(v, fl.s, P, fl);
       // Short stalk: leaves the vine along its normal, bending slightly upwards
       // Head on a short stalk: the stalk swings behind the vine's motion (angular spring), the head nods
       velAt(v, fl.s, NV); wind(P.x, P.y, time, W);

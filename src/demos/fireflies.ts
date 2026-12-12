@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Frame, Hand } from '../core/gestures';
 import type { Demo, DemoCtx } from './types';
+import { NeighborGrid } from './firefly-neighbors';
 
 const N = 350;
 const FREE = 0, PERCHED = 1, LEADER = 2, ORBIT = 3, PERCH_BODY = 4;
@@ -89,6 +90,8 @@ export function fireflies(): Demo {
   // Neighbour sums (recomputed every frame)
   const sx = new Float32Array(N), sy = new Float32Array(N), ax = new Float32Array(N), ay = new Float32Array(N);
   const cx = new Float32Array(N), cy = new Float32Array(N), cnt = new Float32Array(N), kur = new Float32Array(N);
+  const neighborGrid = new NeighborGrid(N);
+  const openPalmX = [0, 0], openPalmY = [0, 0];
 
   let geo!: THREE.BufferGeometry;
   let pos!: Float32Array, bright!: Float32Array;
@@ -405,23 +408,20 @@ export function fireflies(): Demo {
 
       // Neighbours: separation / alignment / cohesion / flash coupling
       sx.fill(0); sy.fill(0); ax.fill(0); ay.fill(0); cx.fill(0); cy.fill(0); cnt.fill(0); kur.fill(0);
-      const R = 1.3, R2 = R * R, SEP = 0.4;
-      for (let i = 0; i < N; i++) {
-        for (let j = i + 1; j < N; j++) {
-          const dx = px[j] - px[i], dy = py[j] - py[i], d2 = dx * dx + dy * dy;
-          if (d2 > R2) continue;
-          const d = Math.sqrt(d2) + 1e-4;
-          cnt[i]++; cnt[j]++;
-          ax[i] += vx[j]; ay[i] += vy[j]; ax[j] += vx[i]; ay[j] += vy[i];
-          cx[i] += px[j]; cy[i] += py[j]; cx[j] += px[i]; cy[j] += py[i];
-          if (d < SEP) {
-            const s = (SEP - d) / d;
-            sx[i] -= dx * s; sy[i] -= dy * s; sx[j] += dx * s; sy[j] += dy * s;
-          }
-          const k = Math.sin((phase[j] - phase[i]) * Math.PI * 2) * (1 - d / R);
-          kur[i] += k; kur[j] -= k;
+      const R = 1.3, SEP = 0.4;
+      neighborGrid.forEachPair(px, py, R, (i, j, d2) => {
+        const dx = px[j] - px[i], dy = py[j] - py[i];
+        const d = Math.sqrt(d2) + 1e-4;
+        cnt[i]++; cnt[j]++;
+        ax[i] += vx[j]; ay[i] += vy[j]; ax[j] += vx[i]; ay[j] += vy[i];
+        cx[i] += px[j]; cy[i] += py[j]; cx[j] += px[i]; cy[j] += py[i];
+        if (d < SEP) {
+          const s = (SEP - d) / d;
+          sx[i] -= dx * s; sy[i] -= dy * s; sx[j] += dx * s; sy[j] += dy * s;
         }
-      }
+        const k = Math.sin((phase[j] - phase[i]) * Math.PI * 2) * (1 - d / R);
+        kur[i] += k; kur[j] -= k;
+      });
 
       // Orbiters: a third of the free fireflies circle the person on tilted horizontal rings
       const body = stage.body;
@@ -443,6 +443,14 @@ export function fireflies(): Demo {
       }
 
       let inLantern = 0;
+      let openPalmCount = 0;
+      for (const h of hands) {
+        if (h.openness < 0.6) continue;
+        stage.toWorld(h.palm.x, h.palm.y, v);
+        openPalmX[openPalmCount] = v.x;
+        openPalmY[openPalmCount] = v.y;
+        openPalmCount++;
+      }
       for (let i = 0; i < N; i++) {
         let fx = 0, fy = 0, maxV = 1.3;
         const m = mode[i];
@@ -456,10 +464,8 @@ export function fireflies(): Demo {
           fx += Math.cos(wander[i]) * 0.9;
           fy += Math.sin(wander[i]) * 0.9 + Math.sin(f.t * 0.8 + i) * 0.25;
           // Curiosity: drawn towards a nearby open palm
-          for (const h of hands) {
-            if (h.openness < 0.6) continue;
-            stage.toWorld(h.palm.x, h.palm.y, v);
-            const dx = v.x - px[i], dy = v.y - py[i], d = Math.hypot(dx, dy) + 0.01;
+          for (let p = 0; p < openPalmCount; p++) {
+            const dx = openPalmX[p] - px[i], dy = openPalmY[p] - py[i], d = Math.hypot(dx, dy) + 0.01;
             if (d < 4.5 && d > 1.2) { fx += (dx / d) * 0.5; fy += (dy / d) * 0.5; }
           }
           if (lantern) {

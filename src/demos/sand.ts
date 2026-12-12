@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Hold, type Frame, type Hand } from '../core/gestures';
 import { CLARITY_GLSL } from '../core/stage';
 import type { Demo, DemoCtx } from './types';
+import { ActiveCells } from './sand-active-cells';
 
 /**
  * Sand: touch or sweep an open palm across yourself and you start to come apart, like dust blown off a
@@ -209,6 +210,7 @@ export function sand(): Demo {
   const healFrom = new Float32Array(N).fill(Infinity);
   const hitAt = new Float32Array(N).fill(-99), healedAt = new Float32Array(N).fill(-99);
   const spreaders = new Int32Array(N);
+  const activeCells = new ActiveCells(N);
   const eroBytes = new Uint8Array(N * 4);
   let eroTex!: THREE.DataTexture;
   // Clean plate, frozen picture for the particles
@@ -294,6 +296,7 @@ export function sand(): Demo {
   /** Set cell c burning, with the energy it can pass on and the direction it spreads in */
   function ignite(c: number, e: number, dx: number, dy: number, strength: number) {
     if (ign[c] >= 0) { if (e > energy[c]) energy[c] = e; return; }
+    activeCells.add(c);
     ign[c] = time; energy[c] = e; sdx[c] = dx; sdy[c] = dy; wind0[c] = strength;
     hitAt[c] = time;
     healFrom[c] = time + AUTO_HEAL + noise[c] * 2;
@@ -349,10 +352,21 @@ export function sand(): Demo {
     healFrom[c] = Math.min(healFrom[c], time);
   }
 
+  function writeErosionCell(c: number) {
+    const k = c * 4;
+    eroBytes[k] = ero[c] * 255;
+    const h = time - hitAt[c], f = time - healedAt[c];
+    eroBytes[k + 1] = h < 0.5 ? Math.exp(-h / 0.1) * 255 : 0;
+    eroBytes[k + 2] = f < 0.8 ? Math.exp(-f / 0.18) * 255 : 0;
+    eroBytes[k + 3] = 0;
+  }
+
   function updateGrid(dt: number, hands: Hand[]) {
     const body = ctx.stage.body;
     let ns = 0, any = false;
-    for (let c = 0; c < N; c++) {
+    const scanCount = activeCells.length;
+    for (let ci = 0; ci < scanCount; ci++) {
+      const c = activeCells.indices[ci];
       if (ero[c] > 0 || ign[c] >= 0) any = true;
       if (ign[c] >= 0) {
         // Under a hand: wait until the hand has passed (the crumbling follows behind your palm)
@@ -382,6 +396,12 @@ export function sand(): Demo {
         if (ero[c] === 0) { healFrom[c] = Infinity; emitted[c] = 0; }
       }
     }
+    let removed = false;
+    activeCells.compact((c) => {
+      const live = ero[c] > 0 || ign[c] >= 0 || time - hitAt[c] < 0.5 || time - healedAt[c] < 0.8;
+      if (!live) { writeErosionCell(c); removed = true; }
+      return live;
+    });
     // Spread: mostly downwind, with a dwindling energy, so the band runs on across you and stops
     for (let s = 0; s < ns; s++) {
       const c = spreaders[s], i = c % GW, j = (c / GW) | 0, dx = sdx[c], dy = sdy[c];
@@ -417,14 +437,8 @@ export function sand(): Demo {
     // Nothing crumbled and no flash still fading: the texture is already all zeros
     if (any) lastActive = time;
     if (time - lastActive > 1) return;
-    for (let c = 0; c < N; c++) {
-      const k = c * 4;
-      eroBytes[k] = ero[c] * 255;
-      const h = time - hitAt[c], f = time - healedAt[c];
-      eroBytes[k + 1] = h < 0.5 ? Math.exp(-h / 0.1) * 255 : 0;
-      eroBytes[k + 2] = f < 0.8 ? Math.exp(-f / 0.18) * 255 : 0;
-    }
-    eroTex.needsUpdate = true;
+    for (let ci = 0; ci < activeCells.length; ci++) writeErosionCell(activeCells.indices[ci]);
+    if (activeCells.length || removed) eroTex.needsUpdate = true;
   }
 
   function updateHands(hands: Hand[], dt: number) {

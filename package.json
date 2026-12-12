@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test:perf": "node --experimental-strip-types --test scripts/perf-window.test.mjs scripts/shadow-poses.test.mjs",
+    "test:perf": "node --experimental-strip-types --test scripts/perf-window.test.mjs scripts/shadow-poses.test.mjs scripts/firefly-neighbors.test.mjs scripts/sand-active-cells.test.mjs",
     "preview": "vite preview",
     "postinstall": "node scripts/copy-wasm.mjs",
     "new-effect": "node scripts/new-effect.mjs",

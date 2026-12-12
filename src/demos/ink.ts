@@ -15,7 +15,7 @@ import type { Demo, DemoCtx } from './types';
 const SIM_W = 256;
 const DYE_W = 640;
 const MAX_SPLAT = 12;
-const JACOBI = 20;
+const JACOBI = 12;
 
 /**
  * What the dye texture stores depends on the look: rgb = a per-unit-density "pigment" vector times the
