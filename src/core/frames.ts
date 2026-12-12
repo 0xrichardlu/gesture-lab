@@ -34,11 +34,33 @@ void main(){
   gl_FragColor = vec4(mix(c, p, k), 1.0);
 }`;
 
+// Develop: blend the two camera frames either side of the display time (a slow webcam then moves smoothly
+// instead of jumping 10-17 times a second), apply exposure / white balance gains.
 const developFrag = /* glsl */ `
-uniform sampler2D uSrc;
+uniform sampler2D uSrc, uSrc2;
+uniform float uMix, uClean;
+uniform vec2 uTexel;
 uniform vec3 uGain;
 varying vec2 vUv;
-void main(){ gl_FragColor = vec4(texture2D(uSrc, vUv).rgb * uGain, 1.0); }`;
+vec3 at(vec2 uv){ return mix(texture2D(uSrc, uv).rgb, texture2D(uSrc2, uv).rgb, uMix); }
+void main(){
+  vec3 c = at(vUv);
+  // Edge-preserving smoothing (bilateral, 3x3): neighbours that look alike are averaged, edges are kept.
+  // Removes the blotchy webcam noise the temporal pass can't (moving areas).
+  if (uClean > 0.5) {
+    vec3 sum = c; float wsum = 1.0;
+    vec3 sc = sqrt(max(c, 0.0));
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      if (i == 0 && j == 0) continue;
+      vec3 n = at(vUv + vec2(float(i), float(j)) * uTexel * 1.5);
+      vec3 d = sqrt(max(n, 0.0)) - sc;
+      float w = exp(-dot(d, d) / 0.0035) * (i * j == 0 ? 1.0 : 0.7);
+      sum += n * w; wsum += w;
+    }
+    c = sum / wsum;
+  }
+  gl_FragColor = vec4(c * uGain, 1.0);
+}`;
 
 // 16x9 average for metering (each output pixel averages a 4x4 grid of the frame)
 const meterFrag = /* glsl */ `
@@ -93,7 +115,7 @@ export class FrameRing {
     const mk = (frag: string, uniforms: Record<string, THREE.IUniform>) =>
       new THREE.ShaderMaterial({ vertexShader: quadVert, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false });
     this.denoiseMat = mk(denoiseFrag, { uCur: { value: this.cam }, uPrev: { value: null }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uOn: { value: 1 } });
-    this.developMat = mk(developFrag, { uSrc: { value: null }, uGain: { value: this.gain } });
+    this.developMat = mk(developFrag, { uSrc: { value: null }, uSrc2: { value: null }, uMix: { value: 0 }, uClean: { value: 1 }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uGain: { value: this.gain } });
     this.meterMat = mk(meterFrag, { uSrc: { value: this.out.texture } });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.denoiseMat);
     this.quad.frustumCulled = false;
@@ -124,25 +146,39 @@ export class FrameRing {
   /** The newest capture time available. */
   get latestTs() { return this.head >= 0 ? this.ring[this.head].ts : 0; }
 
-  /** Develop the newest frame captured at or before ts (the oldest one if none is that old). */
+  /** Smooth motion: blend towards the next frame by how far display time is between the two. */
+  blend = true;
+  private shownKey = '';
+
+  /** Develop the picture at capture time ts: the frame at or before it, blended towards the one after. */
   show(ts: number, now: number) {
     if (this.head < 0) return;
-    let pick: { rt: THREE.WebGLRenderTarget; ts: number } | null = null, oldest = this.ring[this.head];
+    type Slot = { rt: THREE.WebGLRenderTarget; ts: number };
+    let pick: Slot | null = null, next: Slot | null = null, oldest: Slot = this.ring[this.head];
     for (let k = 0; k < RING; k++) {
       const e = this.ring[(this.head - k + RING) % RING];
       if (e.ts < 0) break;
       oldest = e;
       if (e.ts <= ts) { pick = e; break; }
+      next = e;
     }
     pick ??= oldest;
+    let mix = 0;
+    if (this.blend && next && next !== pick && next.ts > pick.ts) mix = Math.min(1, Math.max(0, (ts - pick.ts) / (next.ts - pick.ts)));
     // Exposure / white balance: slow, smooth corrections towards the metered target
     if (this.autoExposure && now - this.meterAt > 500) { this.meterAt = now; this.meter(); }
     const before = this.gain.x + this.gain.y + this.gain.z;
     this.gain.lerp(this.autoExposure ? this.target : ONE, 0.04);
     // Nothing new to show: skip the pass (matters on slow GPUs)
-    if (pick.ts === this.shownTs && Math.abs(this.gain.x + this.gain.y + this.gain.z - before) < 1e-4) return;
-    this.shownTs = pick.ts;
-    this.developMat.uniforms.uSrc.value = pick.rt.texture;
+    const key = pick.ts + ':' + mix.toFixed(3);
+    if (key === this.shownKey && Math.abs(this.gain.x + this.gain.y + this.gain.z - before) < 1e-4) return;
+    this.shownKey = key;
+    this.shownTs = next ? pick.ts + (next.ts - pick.ts) * mix : pick.ts;
+    const u = this.developMat.uniforms;
+    u.uSrc.value = pick.rt.texture;
+    u.uSrc2.value = (next ?? pick).rt.texture;
+    u.uMix.value = mix;
+    u.uClean.value = this.denoise ? 1 : 0;
     this.draw(this.developMat, this.out);
   }
 

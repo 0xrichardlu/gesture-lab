@@ -43,18 +43,35 @@ class Channel<R> {
   take() { const r = this.latest; this.latest = null; return r; }
 }
 
+const makeHandWorker = () => new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
+
 /** Hand tracking and person segmentation, each in its own worker so neither waits for the other. */
 export class Tracker {
   // Keep `new Worker(new URL(...))` literal: that is the pattern Vite looks for to bundle a worker.
-  readonly hands = new Channel<HandResult>(new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' }));
+  hands = new Channel<HandResult>(makeHandWorker());
   readonly seg = new Channel<SegResult>(new Worker(new URL('./segWorker.ts', import.meta.url), { type: 'module' }));
   delegate = '';
   segOk = false;
 
+  /**
+   * On some machines (software GL, broken drivers) GPU start-up never finishes. Give it 15 s, then throw
+   * that worker away and start a fresh one on the CPU (two models loading in one worker break MediaPipe).
+   */
+  private async initHands(delegate: 'GPU' | 'CPU') {
+    if (delegate === 'CPU') return this.hands.init('CPU');
+    const late = Symbol('late');
+    const r = await Promise.race([this.hands.init('GPU'), new Promise<typeof late>((res) => setTimeout(() => res(late), 15000))]);
+    if (r !== late) return r;
+    console.warn('[hands] GPU start-up is taking too long, using the CPU');
+    this.hands.worker.terminate();
+    this.hands = new Channel<HandResult>(makeHandWorker());
+    return this.hands.init('CPU');
+  }
+
   static async create(delegate: 'GPU' | 'CPU') {
     const t = new Tracker();
     const [d, ok] = await Promise.all([
-      t.hands.init(delegate),
+      t.initHands(delegate),
       t.seg.init('CPU').then(() => true, (e) => { console.warn('[seg] unavailable', e); return false; }),
     ]);
     t.delegate = d;

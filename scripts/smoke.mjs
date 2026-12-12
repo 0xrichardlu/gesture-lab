@@ -86,10 +86,13 @@ await page.goto(`${base}#/water`);
 await page.waitForTimeout(1500);
 if (await page.locator('#start-cam').isVisible()) await page.click('#start-cam'); // otherwise it started by itself (permission granted)
 try {
-  await page.waitForFunction(() => (window).__lab?.stage, null, { timeout: 120000 });
+  await page.waitForFunction(() => (window).__lab?.stage, null, { timeout: 180000 });
   await page.waitForFunction(() => (window).__lab.perf.detectHz > 0, null, { timeout: 60000 });
   const p = await page.evaluate(() => (window).__lab.perf);
-  console.log(`camera: hand detection ${p.detectHz}/s, ${p.hands.toFixed(1)} ms`);
+  if (![p.feedbackP50, p.feedbackP95, p.syncP50, p.syncP95].every(Number.isFinite) || p.feedbackP95 < p.feedbackP50 || p.syncP95 < p.syncP50) {
+    problems.push('[camera] invalid feedback/sync percentile metrics');
+  }
+  console.log(`camera: hand detection ${p.detectHz}/s, ${p.hands.toFixed(1)} ms · feedback p50/p95 ${p.feedbackP50.toFixed(1)}/${p.feedbackP95.toFixed(1)} ms · sync p50/p95 ${p.syncP50.toFixed(1)}/${p.syncP95.toFixed(1)} ms`);
 } catch {
   problems.push(`[camera] tracking never started (stuck at: ${await page.locator('#loading').textContent().catch(() => '?')})`);
 }

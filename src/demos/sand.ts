@@ -35,11 +35,17 @@ const quadVert = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Positio
 // Plate update (video orientation): learn the video wherever the person is not
 const plateFrag = /* glsl */ `
 uniform sampler2D uPrev, uVideo, uBody;
-uniform float uRate;
+uniform float uRate, uAspectX;
+uniform vec4 uHands[2];  // screen x, y (y down), radius (screen heights), on
 varying vec2 vUv;
+float handNear(vec2 sc){
+  float h = 0.0;
+  for (int i = 0; i < 2; i++) h = max(h, uHands[i].w * (1.0 - smoothstep(uHands[i].z * 0.8, uHands[i].z * 1.1, length((sc - uHands[i].xy) * vec2(uAspectX, 1.0)))));
+  return h;
+}
 void main(){
   vec4 p = texture2D(uPrev, vUv);
-  float m = texture2D(uBody, vUv).r;
+  float m = max(texture2D(uBody, vUv).r, handNear(vec2(1.0 - vUv.x, 1.0 - vUv.y))); // segmentation misses fast hands
   float w = (1.0 - smoothstep(0.05, 0.35, m)) * uRate;
   gl_FragColor = mix(p, vec4(texture2D(uVideo, vUv).rgb, 1.0), w); // premultiplied: (rgb * known, known)
 }`;
@@ -53,6 +59,7 @@ const layerFrag = /* glsl */ `
 uniform sampler2D uPlate, uVideo, uBody, uErosion;
 uniform vec2 uGrid, uAspect;
 uniform float uDim, uTime;
+uniform vec4 uHands[2];
 varying vec2 vUv;
 ${CLARITY_GLSL}
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -115,6 +122,10 @@ void main(){
   float m = smoothstep(0.12, 0.42, texture2D(uBody, vUv).r);
   vec2 sc = vec2(1.0 - vUv.x, 1.0 - vUv.y);
   vec4 E = bicubic(uErosion, sc); // r = how far this spot has crumbled, g = fresh break, b = re-forming flash
+  // Your hands are the brush: they never crumble
+  float hn = 0.0;
+  for (int i = 0; i < 2; i++) hn = max(hn, uHands[i].w * (1.0 - smoothstep(uHands[i].z * 0.75, uHands[i].z * 1.05, length((sc - uHands[i].xy) * uAspect))));
+  m *= 1.0 - hn;
   if (m * max(E.r, E.b) < 0.004) discard;
   // The crumbling front, broken up by noise at several scales into flakes and chips
   vec2 q = sc * uAspect;
@@ -213,7 +224,7 @@ export function sand(): Demo {
   const greturn = new Uint8Array(MAX_GRAINS), gkind = new Uint8Array(MAX_GRAINS);
   const gsize = new Float32Array(MAX_GRAINS), gang = new Float32Array(MAX_GRAINS), gspin = new Float32Array(MAX_GRAINS);
   const gcell = new Int32Array(MAX_GRAINS).fill(-1);
-  let gnext = 0, alive = 0;
+  let gnext = 0, alive = 0, hi = 0, dirtyO = false; // hi = slots in use (only those are simulated and uploaded)
   let grainGeo!: THREE.InstancedBufferGeometry, grainMat!: THREE.ShaderMaterial;
   let iP!: Float32Array, iV!: Float32Array, iO!: Float32Array;
   // Air: a breeze that turns towards the direction of your last sweep
@@ -225,11 +236,20 @@ export function sand(): Demo {
   // Room coverage, for the "step aside" prompt
   const seen = new Uint8Array(CGW * CGH);
   let coverage = 0, promptOff = false, ignitedOnce = false;
+  let lastActive = -99;
   let time = 0, stillFor = 0, idleAcc = 0, maskFor = 0, sinceInit = 0, slowFor = 0, quality = 1;
   const v3 = new THREE.Vector3();
+  // Where your hands are (screen x, y, radius in screen heights, on): they never crumble, and the room isn't learned there
+  const handsU = { value: [new THREE.Vector4(), new THREE.Vector4()] };
+  const handZones: { x: number; y: number; r: number }[] = [];
+  const nearHand = (x: number, y: number) => {
+    for (const z of handZones) if (Math.hypot((x - z.x) * ctx.stage.aspect, y - z.y) < z.r) return true;
+    return false;
+  };
 
   function newGrain(kind: number) {
     const p = gnext; gnext = (gnext + 1) % MAX_GRAINS;
+    hi = Math.max(hi, p + 1); dirtyO = true;
     gkind[p] = kind;
     gsize[p] = kind === DUST ? 1.5 + Math.random() * 1.5 : kind === GRAIN ? 2 + Math.random() * 1.5 : 4 + Math.random() * 3.5;
     gang[p] = kind === CHIP ? (Math.random() - 0.5) * 0.3 : Math.random() * Math.PI * 2; // chips start aligned
@@ -305,7 +325,7 @@ export function sand(): Demo {
       if (ero[c] > 0) healFrom[c] = Math.min(healFrom[c], time + 1.1 + noise[c] * 0.3);
       ign[c] = -1; energy[c] = 0;
     }
-    for (let p = 0; p < MAX_GRAINS; p++) if (gage[p] < glife[p]) { greturn[p] = 1; gage[p] = 0; glife[p] = 2.5; }
+    for (let p = 0; p < hi; p++) if (gage[p] < glife[p]) { greturn[p] = 1; gage[p] = 0; glife[p] = 2.5; }
     const { stage } = ctx;
     freezeNow = true;
     for (let c = 0; c < N; c += 4) {
@@ -331,9 +351,12 @@ export function sand(): Demo {
 
   function updateGrid(dt: number, hands: Hand[]) {
     const body = ctx.stage.body;
-    let ns = 0;
+    let ns = 0, any = false;
     for (let c = 0; c < N; c++) {
+      if (ero[c] > 0 || ign[c] >= 0) any = true;
       if (ign[c] >= 0) {
+        // Under a hand: wait until the hand has passed (the crumbling follows behind your palm)
+        if (handZones.length && ero[c] < 0.05 && nearHand((c % GW + 0.5) / GW, ((c / GW | 0) + 0.5) / GH)) { ign[c] = time; continue; }
         // Burning: falls apart over CRUMBLE seconds, shedding chips first and then dust
         ero[c] = Math.min(1, ero[c] + dt / CRUMBLE);
         const k = wind0[c];
@@ -371,7 +394,7 @@ export function sand(): Demo {
         const along = (di * dx + dj * dy) / Math.hypot(di, dj);
         const p = 42 * dt * (0.1 + 0.9 * Math.max(0, along) ** 1.5) * (0.5 + noise[n]);
         if (Math.random() > p) continue;
-        if (body.sample((ii + 0.5) / GW, (jj + 0.5) / GH) < 0.3) continue;
+        if (body.sample((ii + 0.5) / GW, (jj + 0.5) / GH) < 0.3 || nearHand((ii + 0.5) / GW, (jj + 0.5) / GH)) continue;
         const e = energy[c] - (0.03 + 0.06 * noise[n]);
         if (e > 0) ignite(n, e, dx + (Math.random() - 0.5) * 0.3, dy + (Math.random() - 0.5) * 0.3, wind0[c] * 0.97);
       }
@@ -391,6 +414,9 @@ export function sand(): Demo {
         healFrom[c] = time + 2.5 + Math.random() * 2;
       }
     }
+    // Nothing crumbled and no flash still fading: the texture is already all zeros
+    if (any) lastActive = time;
+    if (time - lastActive > 1) return;
     for (let c = 0; c < N; c++) {
       const k = c * 4;
       eroBytes[k] = ero[c] * 255;
@@ -452,7 +478,7 @@ export function sand(): Demo {
   function updateGrains(dt: number) {
     alive = 0;
     const t = time;
-    for (let p = 0; p < MAX_GRAINS; p++) {
+    for (let p = 0; p < hi; p++) {
       const o = p * 4;
       if (gage[p] >= glife[p]) { iV[o + 3] = 0; continue; }
       gage[p] += dt;
@@ -484,9 +510,13 @@ export function sand(): Demo {
       iV[o + 2] = gsize[p] * (greturn[p] ? 0.7 + 0.3 * Math.min(1, gage[p] * 3) : wear);
       iV[o + 3] = (greturn[p] ? Math.min(1, gage[p] * 3) : Math.min(1, left / 1.2, gage[p] * 12)) * (kind === DUST ? 0.85 : 1);
     }
-    grainGeo.attributes.iP.needsUpdate = true;
-    grainGeo.attributes.iV.needsUpdate = true;
-    grainGeo.attributes.iO.needsUpdate = true;
+    // Upload only the slots in use; when everything has settled, start filling from slot 0 again
+    grainGeo.instanceCount = hi;
+    const up = (a: THREE.BufferAttribute) => { a.clearUpdateRanges(); a.addUpdateRange(0, hi * 4); a.needsUpdate = true; };
+    up(grainGeo.attributes.iP as THREE.BufferAttribute);
+    up(grainGeo.attributes.iV as THREE.BufferAttribute);
+    if (dirtyO) { up(grainGeo.attributes.iO as THREE.BufferAttribute); dirtyO = false; }
+    if (alive === 0) { hi = 0; gnext = 0; }
   }
 
   /** How much of the room has been seen without you in front of it */
@@ -585,7 +615,7 @@ export function sand(): Demo {
       breakRT = new THREE.WebGLRenderTarget(PW, PH, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType });
       plateMat = new THREE.ShaderMaterial({
         vertexShader: quadVert, fragmentShader: plateFrag, depthTest: false, depthWrite: false,
-        uniforms: { uPrev: { value: null }, uVideo: { value: c.stage.videoTex }, uBody: c.stage.body.uniform, uRate: { value: 0.1 } },
+        uniforms: { uPrev: { value: null }, uVideo: { value: c.stage.videoTex }, uBody: c.stage.body.uniform, uRate: { value: 0.1 }, uHands: handsU, uAspectX: { value: c.stage.aspect } },
       });
       const pq = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), plateMat);
       pq.frustumCulled = false;
@@ -605,7 +635,7 @@ export function sand(): Demo {
         vertexShader: layerVert, fragmentShader: layerFrag, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
         uniforms: {
           uPlate: { value: plates[0].texture }, uVideo: { value: c.stage.videoTex }, uBody: c.stage.body.uniform,
-          uErosion: { value: eroTex }, uDim: c.stage.bgMat.uniforms.uDim, uTime: { value: 0 },
+          uErosion: { value: eroTex }, uDim: c.stage.bgMat.uniforms.uDim, uTime: { value: 0 }, uHands: handsU,
           uGrid: { value: new THREE.Vector2(GW, GH) }, uAspect: { value: new THREE.Vector2(c.stage.aspect, 1) },
         },
       });
@@ -623,7 +653,7 @@ export function sand(): Demo {
       grainGeo.setAttribute('iP', new THREE.InstancedBufferAttribute(iP, 4).setUsage(THREE.DynamicDrawUsage));
       grainGeo.setAttribute('iV', new THREE.InstancedBufferAttribute(iV, 4).setUsage(THREE.DynamicDrawUsage));
       grainGeo.setAttribute('iO', new THREE.InstancedBufferAttribute(iO, 4).setUsage(THREE.DynamicDrawUsage));
-      grainGeo.instanceCount = MAX_GRAINS;
+      grainGeo.instanceCount = 0;
       grainMat = new THREE.ShaderMaterial({
         vertexShader: grainVert, fragmentShader: grainFrag, transparent: true, depthTest: false, depthWrite: false,
         uniforms: {
@@ -653,6 +683,17 @@ export function sand(): Demo {
       time = f.t;
       const dt = Math.min(f.dt, 0.05);
       const hands = f.hands.slice(0, 2);
+      handZones.length = 0;
+      handsU.value.forEach((v, k) => {
+        const h = hands[k];
+        if (!h) { v.set(0, 0, 0, 0); return; }
+        // Palm centre, reaching past the fingertips
+        let r = 0;
+        for (const q of h.lm) r = Math.max(r, Math.hypot((q.x - h.palm.x) * ctx.stage.aspect, q.y - h.palm.y));
+        r = r * 1.15 + 0.02;
+        v.set(h.palm.x, h.palm.y, r, 1);
+        handZones.push({ x: h.palm.x, y: h.palm.y, r });
+      });
       // Adaptive: fewer particles if the frame rate sags
       slowFor = f.fps < 45 ? slowFor + dt : 0;
       if (slowFor > 2 && quality > 0.4) { quality = Math.max(0.4, quality * 0.75); slowFor = 0; }

@@ -1,0 +1,21 @@
+<!doctype html><html><body><pre id="o">running</pre><script type="module">
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+const out = []; const log = (s) => { out.push(s); document.getElementById('o').textContent = out.join('\n'); };
+window.run = async (dataUrl) => {
+  const img = new Image(); img.src = dataUrl; await img.decode();
+  const fs = await FilesetResolver.forVisionTasks(location.origin + '/wasm');
+  for (const [delegate, n] of [['GPU', 2], ['GPU', 1], ['CPU', 2], ['CPU', 1]]) {
+    const hl = await HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: n });
+    const ts = []; let found = 0;
+    for (let i = 0; i < 40; i++) {
+      const bmp = await createImageBitmap(img, { resizeWidth: 640, resizeHeight: 400 });
+      const t0 = performance.now(); const r = hl.detectForVideo(bmp, performance.now()); ts.push(performance.now() - t0); found = r.landmarks.length; bmp.close();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    ts.sort((a, b) => a - b);
+    log(`${delegate} numHands=${n}: median ${ts[20].toFixed(1)} ms, p90 ${ts[36].toFixed(1)} ms, hands ${found}`);
+    hl.close();
+  }
+  log('DONE');
+};
+</script></body></html>

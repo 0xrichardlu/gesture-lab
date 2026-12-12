@@ -5,6 +5,7 @@ import { Stage } from './core/stage';
 import { Recorder, type Clip, type Framing } from './core/recorder';
 import { SyntheticCamera, PointerHands, walkIn, makeHand } from './core/synthetic';
 import { drawDebug } from './core/draw';
+import { PerfWindow, chooseDisplayTime } from './core/perf-window';
 import type { Demo, DemoCtx } from './demos/types';
 import { home, buildCards, startCardPreviews } from './demos/home';
 import { effectById } from './effects';
@@ -97,8 +98,8 @@ async function boot(source: Source) {
   // The painted stand-in has no sensor noise or exposure drift: skip those passes (they're costly on slow GPUs)
   if (syn) { stage.frames.denoise = false; stage.frames.autoExposure = false; }
   const gestures = new GestureTracker(aspect);
-  // The palm detector only takes 192-224 px input, so a 640-wide frame is plenty.
-  const detW = 640, detH = Math.round(640 / aspect);
+  // Keep the worker input close to the palm detector's 192-224 px working size; full camera frames remain unchanged.
+  const detW = 384, detH = Math.round(384 / aspect);
   const segW = Math.round(144 * aspect), segH = 144; // the selfie model works at 256x144
   let tracker: Tracker | null = null;
   if (source === 'camera') {
@@ -114,7 +115,7 @@ async function boot(source: Source) {
   const pointer = syn ? new PointerHands($('stage'), aspect) : null;
 
   // Timings in ms (exponential average); detectHz = detections per second.
-  const perf = { hands: 0, seg: 0, detectHz: 0, camHz: 0, latency: 40, delay: 0, lag: 0, demo: 0, render: 0, frame: 0 };
+  const perf = { hands: 0, seg: 0, detectHz: 0, camHz: 0, latency: 40, delay: 0, lag: 0, feedbackP50: 0, feedbackP95: 0, syncP50: 0, syncP95: 0, demo: 0, render: 0, frame: 0 };
   const tick = (k: keyof typeof perf, t0: number) => (perf[k] = perf[k] * 0.9 + (performance.now() - t0) * 0.1);
   // Console debugging: __lab.perf, __lab.hands, and __lab.fakeHands to inject scripted hands.
   // __lab.fakeBody = true replaces the segmentation mask with a synthetic moving silhouette.
@@ -259,6 +260,8 @@ async function boot(source: Source) {
   let last = performance.now();
   let fps = 0;
   let detections = 0, camFrames = 0, handsTs = 0, segAt = 0;
+  const feedbackWindow = new PerfWindow();
+  const syncWindow = new PerfWindow();
   setInterval(() => { perf.detectHz = detections; detections = 0; perf.camHz = camFrames; camFrames = 0; }, 1000);
   const masks: SegResult[] = [];
 
@@ -283,6 +286,12 @@ async function boot(source: Source) {
   const perfEl = $('perf');
   perfEl.hidden = !params.has('perf');
   setInterval(() => {
+    const feedback = feedbackWindow.percentiles();
+    const syncError = syncWindow.percentiles();
+    perf.feedbackP50 = feedback.p50 ?? 0;
+    perf.feedbackP95 = feedback.p95 ?? 0;
+    perf.syncP50 = syncError.p50 ?? 0;
+    perf.syncP95 = syncError.p95 ?? 0;
     if (perfEl.hidden) return;
     const r = (v: number) => v.toFixed(1);
     perfEl.textContent = `render ${fps.toFixed(0)} fps · camera ${perf.camHz} fps · ${video.videoWidth}×${video.videoHeight}
@@ -291,6 +300,7 @@ async function boot(source: Source) {
 `
       + `picture delay ${r(perf.delay)} ms · hands behind picture ${r(perf.lag)} ms${sync ? '' : ' (nosync)'}
 `
+      + `feedback p50/p95 ${r(perf.feedbackP50)}/${r(perf.feedbackP95)} ms · sync error p50/p95 ${r(perf.syncP50)}/${r(perf.syncP95)} ms\n`
       + `demo ${r(perf.demo)} ms · render ${r(perf.render)} ms · frame ${r(perf.frame)} ms · dpr ${stage.renderer.getPixelRatio()}
 `
       + (demo.debug ? JSON.stringify(demo.debug).slice(0, 160) : '');
@@ -319,7 +329,7 @@ async function boot(source: Source) {
       }
       const seg = tracker.seg.take();
       if (seg?.mask) { masks.push(seg); perf.seg = perf.seg * 0.9 + seg.ms * 0.1; if (masks.length > 4) masks.shift(); }
-      if (sync) T = now - Math.min(130, perf.latency + 4);
+      if (sync) T = chooseDisplayTime(now, perf.latency, handsTs);
       // Masks are applied once the picture has caught up with them
       while (masks.length && (masks[0].ts <= T || masks.length > 2)) stage.body.push(masks.shift()!.mask!);
       lastHands = sync ? gestures.handsAt(T / 1000) : gestures.extrapolate(now / 1000);
@@ -331,6 +341,10 @@ async function boot(source: Source) {
     stage.frames.show(T, now);
     perf.delay = perf.delay * 0.9 + (now - stage.frames.shownTs) * 0.1;
     if (handsTs) perf.lag = perf.lag * 0.9 + (stage.frames.shownTs - Math.min(T, handsTs)) * 0.1;
+    if (tracker && handsTs && stage.frames.shownTs > 0) {
+      feedbackWindow.add(now - Math.min(stage.frames.shownTs, handsTs));
+      syncWindow.add(Math.max(0, stage.frames.shownTs - Math.min(T, handsTs)));
+    }
     if (lab.fakeHands) frame.hands = lab.fakeHands; // debugging: scripted hands replace the camera
     if (stage.body.enabled) {
       stage.body.fake(lab.fakeBody ? now / 1000 : null, syn ? walkIn((now - enteredAt) / 1000) : 0);

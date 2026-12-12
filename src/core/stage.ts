@@ -66,7 +66,7 @@ void main(){
  * Replaces OutputPass, so it writes display-ready sRGB values.
  */
 const FinishShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uVignette: { value: 0.16 }, uGrain: { value: 0.03 } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uVignette: { value: 0.3 }, uGrain: { value: 0.022 } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
 uniform sampler2D tDiffuse; uniform float uTime, uVignette, uGrain; uniform vec2 uRes;
@@ -79,10 +79,18 @@ void main(){
   float m = max(c.r, max(c.g, c.b));
   if (m > 0.8) c *= (0.8 + 0.2 * (1.0 - exp(-(m - 0.8) / 0.2))) / m;
   vec3 s = toSRGB(c);
-  vec2 q = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-  s *= 1.0 - uVignette * smoothstep(0.35, 1.05, length(q));
+  // Cinematic grade: a gentle filmic S-curve, cool shadows and warm highlights (split tone), and a
+  // touch less saturation in the mids so the light and effects carry the colour
+  s = mix(s, s * s * (3.0 - 2.0 * s), 0.28);
+  float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+  s *= mix(vec3(0.95, 1.0, 1.06), vec3(1.05, 1.0, 0.93), smoothstep(0.15, 0.75, lum));
+  s = mix(vec3(lum), s, 0.94);
+  // Oval vignette, falling off like a lens
+  vec2 q = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * vec2(0.85, 1.0);
+  s *= 1.0 - uVignette * smoothstep(0.3, 1.0, length(q));
+  // Fine film grain, strongest in the mid-tones
   float g = hash(floor(vUv * uRes) + floor(fract(uTime * 7.0) * 97.0)) - 0.5;
-  s += g * uGrain * (1.0 - s * 0.6);
+  s += g * uGrain * (4.0 * lum * (1.0 - lum) + 0.25);
   gl_FragColor = vec4(s, 1.0);
 }`,
 };
