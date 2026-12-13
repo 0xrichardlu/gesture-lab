@@ -52,16 +52,17 @@
 - [x] Set `needsBody: true`; layer the point cloud behind the person cutout and in front of it with the existing render-order pattern.
 - [x] Implement disposal for geometry, buffers, materials, and any render targets; use no render target unless the final visual requires it.
 - [x] Run `npm run build` and focused physics tests; clean typecheck and all 8 focused physics cases pass.
-- [ ] Commit as `Build the Orbit interactive effect`.
+- [x] Commit as `Build the Orbit interactive effect` (`f7a784b`).
+- [x] Address final review: handle pointer-captured click retargeting on the stage container, dispose the central star material, and assert click-triggered supernova in smoke.
 
 ### Task 3: Registration, preview, docs, and release
 
-**Files:** Modify `src/effects.ts`, `src/demos/home.ts`, `scripts/orbit-entry.test.mjs`, `README.md`, `README_zh.md`, and `package.json`.
+**Files:** Modify `src/effects.ts`, `src/demos/home.ts`, `scripts/orbit-entry.test.mjs`, `scripts/smoke.mjs`, `README.md`, `README_zh.md`, and `package.json`.
 
 - [x] Write and run the entry test red; then register `{ id: 'orbit', title: 'Orbit', ... }` after the six public effects, with the approved gesture copy. The test passes with Orbit in seventh place.
 - [x] Add an animated deep-space card preview matching the in-demo palette.
 - [x] Document Orbit controls in both READMEs.
-- [x] Run `npm run test:perf` (22/22), `npm run build`, and `npm run smoke`; all eight effect routes including Orbit rendered, pointer interaction completed, and no console/page errors were reported.
+- [x] Run `npm run test:perf` (22/22), `npm run build`, and `npm run smoke`; all eight effect routes including Orbit rendered, the smoke assertion confirmed canvas click triggers a supernova, and no console/page errors were reported.
 - [x] Review the final diff to ensure Water, Shadows, and shared stage behavior were not modified; `git diff --check` passes.
 - [ ] Commit as `Add Orbit cosmic gravity effect` and push the verified commit to `main` to publish Pages.
 - [ ] Confirm the Pages workflow succeeds and the live `#/orbit` route loads the current effect bundle.

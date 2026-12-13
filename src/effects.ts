@@ -51,6 +51,11 @@ export const EFFECTS: EffectEntry[] = [
     load: () => import('./demos/shadows').then((m) => m.shadows),
   },
   {
+    id: 'orbit', title: 'Orbit',
+    blurb: 'Shape a binary-star orbit with your hands. Open palms pull in stardust; fists send it flying; bring both hands together for a supernova.',
+    load: () => import('./demos/orbit').then((m) => m.orbit),
+  },
+  {
     id: 'template', title: 'Lens', hidden: true,
     blurb: 'The starter effect: fingertips leave a glassy trail that bends the picture.',
     load: () => import('./demos/_template').then((m) => m.template),

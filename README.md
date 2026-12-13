@@ -2,7 +2,7 @@
 
 # Gesture Lab · Living Light
 
-**Play with water, fireflies, a living garden, ink, sand and shadow puppets using only your hands.** Real-time hand and body tracking plus GPU simulations, entirely in your browser. Nothing is uploaded.
+**Play with water, fireflies, a living garden, ink, sand, shadow puppets and a cosmic gravity field using only your hands.** Real-time hand and body tracking plus GPU simulations, entirely in your browser. Nothing is uploaded.
 
 <p>
   <a href="https://0xrichardlu.github.io/gesture-lab/"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-open%20in%20browser-e9d9a8?style=flat-square"></a>
@@ -58,6 +58,16 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Stay still | a group circles you, passing behind your head and shoulders and lighting your outline; after a moment some land on your head and shoulders, and fly off when you move |
 | Swipe a hand | a gust of wind blows them away along the swipe |
 | Clap | a wave of synchronized flashes spreads out from your hands |
+
+### Orbit
+Steer a binary-star gravity field through the camera image. Stardust curls around your open palms, a fist pushes it away, and bringing both hands together sparks a supernova. The particles scatter, then settle back into a slow central orbit.
+
+| Gesture | Effect |
+|---|---|
+| Open palm | attracts nearby stardust |
+| Make a fist | repels the stars |
+| Move both open palms | shapes a binary-star orbit |
+| Bring both hands together | triggers a supernova |
 
 ### Garden
 Your fingertip draws a vine that grows along the path, sprouting leaves, curling tendrils and flowers: five-petal cups, spiralling roses and daisies. Leaves come in ovate, heart and lance shapes, folded along the midrib, with veins and backlit translucency. Petals are curved meshes with veins, translucency and a velvety sheen. Everything picks up the ambient color of your scene and casts soft shadows onto the video. Nothing is keyframed: each vine has a spring skeleton that sways in a moving wind field and bends away when your hand brushes through, leaves and flower heads swing on their own springs, leaves unfurl as the tip grows past, flowers start as buds, and wilting leaves drift down.
@@ -161,6 +171,7 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 - **Gestures.** Open / fist / point / V / pinch are classified from finger extension and the thumb-to-index distance, with hysteresis on the pinch.
 - **Water** (`src/demos/water.ts`). Ping-pong half-float render targets hold the current and previous heights, updated as `next = (sum of 4 neighbours / 2 − previous) × damping`. Fingertips inject line segments, so fast strokes leave continuous wakes. The final pass shades the refracted video; only the specular highlights exceed 1.0 and reach the bloom pass.
 - **Fireflies** (`src/demos/fireflies.ts`). Boids plus Kuramoto phase coupling. A second render of the same points (bigger and softer, at ¼ resolution) becomes the light buffer, and the background shader computes `video × (ambient + light)`.
+- **Orbit** (`src/demos/orbit.ts`, `orbit-physics.ts`). A CPU gravity step moves 512 stardust particles around up to two hand wells; a point shader stretches them into glowing trails, and a clap sends them outward in a supernova burst.
 - **Body awareness** (`src/core/body.ts`). The worker also runs MediaPipe's selfie segmenter on a 256×144 copy of every other frame and sends back a 320×180 mask. On the GPU it becomes a temporally smoothed mask plus a "motion" field (where the silhouette just changed). A CPU copy is used for geometry: the centroid, the body width at each height and an outline tracer. A *person cutout* redraws you from the video with the same shader as the background, so anything rendered before it appears behind you.
 - **Ink** (`src/demos/ink.ts`). Stable fluids on the GPU:
   - The velocity grid is 256 wide; the dye grid is 640 wide.

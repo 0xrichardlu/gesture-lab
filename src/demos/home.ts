@@ -172,6 +172,43 @@ const shadowsP: Painter = (g, w, h, t) => {
   g.beginPath(); g.arc(e.x, e.y, Math.max(1.2, e.r), 0, Math.PI * 2); g.fill();
 };
 
+/** Orbit: a small binary-star field with a warm central flare. */
+const orbitPreviewStars = Array.from({ length: 28 }, (_, i) => ({
+  rx: 0.08 + ((i * 37) % 40) / 100,
+  ry: 0.06 + ((i * 23) % 24) / 100,
+  phase: (i * 2.399963) % (Math.PI * 2),
+  speed: 0.08 + ((i * 17) % 19) / 100,
+  size: 0.8 + ((i * 29) % 11) / 10,
+  gold: i % 7 === 0,
+}));
+const orbit: Painter = (g, w, h, t) => {
+  const bg = g.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#070a18'); bg.addColorStop(0.55, '#11152c'); bg.addColorStop(1, '#080913');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  const cx = w * 0.5, cy = h * 0.52;
+  g.save(); g.translate(cx, cy); g.rotate(-0.18);
+  g.strokeStyle = 'rgba(95,154,226,0.22)'; g.lineWidth = 1.1;
+  g.beginPath(); g.ellipse(0, 0, w * 0.37, h * 0.24, 0, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = 'rgba(157,111,225,0.16)';
+  g.beginPath(); g.ellipse(0, 0, w * 0.25, h * 0.17, 0.42, 0, Math.PI * 2); g.stroke();
+  g.restore();
+  g.globalCompositeOperation = 'lighter';
+  for (const s of orbitPreviewStars) {
+    const a = s.phase + t * s.speed;
+    const x = cx + Math.cos(a) * s.rx * w;
+    const y = cy + Math.sin(a) * s.ry * h;
+    const r = s.size * 5;
+    const glow = g.createRadialGradient(x, y, 0, x, y, r);
+    glow.addColorStop(0, s.gold ? 'rgba(255,209,127,0.9)' : 'rgba(141,205,255,0.9)');
+    glow.addColorStop(1, s.gold ? 'rgba(255,173,97,0)' : 'rgba(100,140,255,0)');
+    g.fillStyle = glow; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  const flare = g.createRadialGradient(cx, cy, 0, cx, cy, h * 0.22);
+  flare.addColorStop(0, 'rgba(255,236,190,0.95)'); flare.addColorStop(0.08, 'rgba(144,221,255,0.58)'); flare.addColorStop(1, 'rgba(76,110,255,0)');
+  g.fillStyle = flare; g.fillRect(cx - h * 0.22, cy - h * 0.22, h * 0.44, h * 0.44);
+  g.globalCompositeOperation = 'source-over';
+};
+
 /** Default preview for effects without their own painter: a slow drifting glow. */
 const glow: Painter = (g, w, h, t) => {
   g.fillStyle = '#080a09'; g.fillRect(0, 0, w, h);
@@ -183,7 +220,7 @@ const glow: Painter = (g, w, h, t) => {
   }
 };
 
-const PAINTERS: Record<string, Painter> = { water, fireflies, garden, ink, sand, shadows: shadowsP };
+const PAINTERS: Record<string, Painter> = { water, fireflies, garden, ink, sand, shadows: shadowsP, orbit };
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI'];
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
