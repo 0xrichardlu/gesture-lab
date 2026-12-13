@@ -32,35 +32,36 @@
 
 **Files:** Create `src/demos/orbit-physics.ts`; create `scripts/orbit-physics.test.mjs`; modify `package.json`.
 
-**Interfaces:** Export `OrbitParticles` with `x`, `y`, `vx`, `vy`, `phase: Float32Array`; `GravityWell` with `x`, `y`, `strength: number`; `stepOrbit(particles: OrbitParticles, wells: readonly GravityWell[], dt: number): void`; `burstOrbit(particles: OrbitParticles, x: number, y: number, impulse: number): void`; and `ClapDetector.update(distance: number, time: number): boolean` plus `ClapDetector.trigger(time: number): boolean` for pointer pinch.
+**Interfaces:** Export `OrbitParticles` with `x`, `y`, `vx`, `vy`, `phase: Float32Array`; `GravityWell` with `x`, `y`, `strength: number`; `gravityStrengthForGesture(gesture: string): number` (open `1.8`, fist `-1.8`, all other gestures `0`); `stepOrbit(particles: OrbitParticles, wells: readonly GravityWell[], dt: number): void`; `burstOrbit(particles: OrbitParticles, x: number, y: number, impulse: number): void`; and `ClapDetector.update(distance: number, time: number): boolean` plus `ClapDetector.trigger(time: number): boolean` for pointer pinch.
 
 - [x] Write failing tests for attraction vs. repulsion direction, burst direction, bounded finite updates for `dt` at 0/negative/large values and coincident coordinates, and clap threshold/cooldown.
 - [x] Run `node --experimental-strip-types --test scripts/orbit-physics.test.mjs`; confirmed the stub failed 4 behavior assertions.
 - [x] Implement the typed-array physics and detector with the spec thresholds, bounded velocity, and deterministic burst directions.
-- [x] Re-run the focused test; all 6 cases pass.
-- [x] Add the test file to `test:perf` and run `npm run test:perf` (19/19 passed).
-- [ ] Commit as `Add tested Orbit particle physics`.
+- [x] Re-run the focused test; physics cases pass, including gesture mapping and exact well fade timing.
+- [x] Add the test file to `test:perf` and run `npm run test:perf` (22/22 pass in final run).
+- [x] Commit as `Add tested Orbit particle physics` (`6224395`).
 
 ### Task 2: Orbit rendering and gesture loop
 
-**Files:** Create `src/demos/orbit.ts`.
+**Files:** Create `src/demos/orbit.ts`; modify `src/demos/orbit-physics.ts` and `scripts/orbit-physics.test.mjs` for tested gesture mapping.
 
 **Interfaces:** Consume `stepOrbit`, `burstOrbit`, and `ClapDetector` from Task 1; export `orbit(): Demo` for the registry.
 
-- [ ] Render 512 seeded particles and a central star using a single dynamic `THREE.Points` geometry with glow shader and existing bloom.
-- [ ] Implement idle elliptical motion, at most two hand wells, smooth 0.35-second well fade, open-palm attraction, fist repulsion, and the tested clap burst.
-- [ ] Set `needsBody: true`; layer the point cloud behind the person cutout and in front of it with the existing render-order pattern.
-- [ ] Implement disposal for geometry, buffers, materials, and any render targets; use no render target unless the final visual requires it.
-- [ ] Commit as `Build the Orbit interactive effect` after the route smoke test passes.
+- [x] Render 512 seeded particles and a central star using a single dynamic `THREE.Points` geometry with glow shader and existing bloom.
+- [x] Implement idle elliptical motion, at most two hand wells, smooth 0.35-second well fade, open-palm attraction, fist repulsion, and the tested clap burst.
+- [x] Set `needsBody: true`; layer the point cloud behind the person cutout and in front of it with the existing render-order pattern.
+- [x] Implement disposal for geometry, buffers, materials, and any render targets; use no render target unless the final visual requires it.
+- [x] Run `npm run build` and focused physics tests; clean typecheck and all 8 focused physics cases pass.
+- [ ] Commit as `Build the Orbit interactive effect`.
 
 ### Task 3: Registration, preview, docs, and release
 
-**Files:** Modify `src/effects.ts`, `src/demos/home.ts`, `README.md`, `README_zh.md`, and `package.json` as needed.
+**Files:** Modify `src/effects.ts`, `src/demos/home.ts`, `scripts/orbit-entry.test.mjs`, `README.md`, `README_zh.md`, and `package.json`.
 
-- [ ] Register `{ id: 'orbit', title: 'Orbit', ... }` after the six public effects, with the approved gesture copy.
-- [ ] Add an animated deep-space card preview matching the in-demo palette.
-- [ ] Document Orbit controls in both READMEs.
-- [ ] Run `npm run test:perf`, `npm run build`, and `npm run smoke`; confirm route, pointer gestures, and no console/page errors.
-- [ ] Review the final diff to ensure Water, Shadows, and shared stage behavior were not modified; run `git diff --check`.
+- [x] Write and run the entry test red; then register `{ id: 'orbit', title: 'Orbit', ... }` after the six public effects, with the approved gesture copy. The test passes with Orbit in seventh place.
+- [x] Add an animated deep-space card preview matching the in-demo palette.
+- [x] Document Orbit controls in both READMEs.
+- [x] Run `npm run test:perf` (22/22), `npm run build`, and `npm run smoke`; all eight effect routes including Orbit rendered, pointer interaction completed, and no console/page errors were reported.
+- [x] Review the final diff to ensure Water, Shadows, and shared stage behavior were not modified; `git diff --check` passes.
 - [ ] Commit as `Add Orbit cosmic gravity effect` and push the verified commit to `main` to publish Pages.
 - [ ] Confirm the Pages workflow succeeds and the live `#/orbit` route loads the current effect bundle.

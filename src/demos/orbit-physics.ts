@@ -12,6 +12,20 @@ export interface GravityWell {
   strength: number;
 }
 
+export function gravityStrengthForGesture(gesture: string): number {
+  if (gesture === 'open') return 1.8;
+  if (gesture === 'fist') return -1.8;
+  return 0;
+}
+
+export function fadeWellStrength(strength: number, elapsed: number): number {
+  if (!Number.isFinite(strength) || !Number.isFinite(elapsed)) return 0;
+  const t = clamp(elapsed / 0.35, 0, 1);
+  if (t >= 1) return 0;
+  const smooth = t * t * (3 - 2 * t);
+  return strength * (1 - smooth);
+}
+
 const MAX_DT = 0.05;
 const MAX_SPEED = 2.8;
 const MAX_WELL_STRENGTH = 2.5;
@@ -43,7 +57,7 @@ export function stepOrbit(particles: OrbitParticles, wells: readonly GravityWell
     }
 
     for (const well of wells) {
-      if (![well.x, well.y, well.strength].every(Number.isFinite)) continue;
+      if (!Number.isFinite(well.x) || !Number.isFinite(well.y) || !Number.isFinite(well.strength)) continue;
       const dx = well.x - x, dy = well.y - y;
       const softenedD2 = dx * dx + dy * dy + 0.012;
       const d = Math.sqrt(softenedD2);

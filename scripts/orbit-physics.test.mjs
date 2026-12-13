@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ClapDetector, burstOrbit, stepOrbit } from '../src/demos/orbit-physics.ts';
+import { ClapDetector, burstOrbit, fadeWellStrength, gravityStrengthForGesture, stepOrbit } from '../src/demos/orbit-physics.ts';
 
 const particles = (x, y, phase = 0) => ({
   x: new Float32Array(x),
@@ -19,6 +19,19 @@ test('positive and negative gravity wells pull and push particles in opposite di
 
   assert.ok(pulled.vx[0] < 0 && pulled.x[0] < 2);
   assert.ok(pushed.vx[0] > 0 && pushed.x[0] > 2);
+});
+
+test('open hands attract, fists repel, and transitional gestures leave the field neutral', () => {
+  assert.ok(gravityStrengthForGesture('open') > 0);
+  assert.ok(gravityStrengthForGesture('fist') < 0);
+  assert.equal(gravityStrengthForGesture('pinch'), 0);
+});
+
+test('a lost gravity well fades smoothly to zero over 0.35 seconds', () => {
+  assert.equal(fadeWellStrength(2, 0), 2);
+  assert.equal(fadeWellStrength(2, 0.175), 1);
+  assert.equal(fadeWellStrength(2, 0.35), 0);
+  assert.equal(fadeWellStrength(-2, 1), 0);
 });
 
 test('a supernova impulse sends particles outward from its center', () => {
