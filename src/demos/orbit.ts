@@ -81,17 +81,19 @@ export function orbit(): Demo {
   const ringMats: THREE.LineBasicMaterial[] = [];
   let burstRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | undefined;
   let anchorGeo: THREE.SphereGeometry | undefined;
+  let centralStarMat: THREE.MeshBasicMaterial | undefined;
   let anchorMats: THREE.MeshBasicMaterial[] = [];
   let anchors: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>[] = [];
   let flashUniform: { value: number } = { value: 0 };
   let worldH = 1;
   let burstAt = -Infinity;
   let burstX = 0, burstY = 0;
+  let burstSource = '';
   let pendingClick: { x: number; y: number } | null = null;
-  let canvas: HTMLCanvasElement | null = null;
+  let clickTarget: HTMLElement | null = null;
   const onCanvasClick = (event: MouseEvent) => {
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    if (!clickTarget) return;
+    const rect = clickTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     pendingClick = {
       x: ((event.clientX - rect.left) / rect.width - 0.5) * ctx.stage.aspect,
@@ -117,12 +119,13 @@ export function orbit(): Demo {
     y: 0.5 - hand.palm.y,
   });
 
-  const triggerBurst = (x: number, y: number, time: number) => {
+  const triggerBurst = (x: number, y: number, time: number, source: string) => {
     if (!clap.trigger(time)) return false;
     burstOrbit(particles, x, y, 2.25);
     burstAt = time;
     burstX = x;
     burstY = y;
+    burstSource = source;
     burstEnergy.fill(1.8);
     return true;
   };
@@ -137,6 +140,7 @@ export function orbit(): Demo {
 
   return {
     title: 'Orbit',
+    get debug() { return { lastBurstAt: burstAt, burstSource }; },
     needsBody: true,
     guide: [
       ['Open your palm', 'pull stardust into orbit'],
@@ -147,8 +151,8 @@ export function orbit(): Demo {
 
     init(c: DemoCtx) {
       ctx = c;
-      canvas = c.stage.renderer.domElement;
-      canvas.addEventListener('click', onCanvasClick);
+      clickTarget = c.stage.hudCanvas.parentElement;
+      clickTarget?.addEventListener('click', onCanvasClick);
       const scene = c.stage.newScene(0.36);
       c.stage.bloom.strength = 0.82;
       c.stage.bloom.radius = 0.62;
@@ -213,9 +217,9 @@ export function orbit(): Demo {
         scene.add(ring.line);
       }
 
-      const starMat = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(1.7, 1.2, 0.65), toneMapped: false });
+      centralStarMat = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(1.7, 1.2, 0.65), toneMapped: false });
       anchorGeo = new THREE.SphereGeometry(0.072 * worldH, 14, 10);
-      const centralStar = new THREE.Mesh(anchorGeo, starMat);
+      const centralStar = new THREE.Mesh(anchorGeo, centralStarMat);
       centralStar.renderOrder = 1;
       scene.add(centralStar);
       anchorMats = [
@@ -307,7 +311,7 @@ export function orbit(): Demo {
 
       let didBurst = false;
       if (pendingClick) {
-        if (triggerBurst(pendingClick.x, pendingClick.y, f.t)) didBurst = true;
+        if (triggerBurst(pendingClick.x, pendingClick.y, f.t, 'click')) didBurst = true;
         pendingClick = null;
       }
       if (handCount === 2) {
@@ -320,6 +324,7 @@ export function orbit(): Demo {
           burstAt = f.t;
           burstX = x;
           burstY = y;
+          burstSource = 'clap';
           burstEnergy.fill(1.8);
           didBurst = true;
         }
@@ -332,7 +337,7 @@ export function orbit(): Demo {
         const wasPinching = pinchState.get(hand.id) ?? false;
         if (hand.pinching && !wasPinching && !didBurst) {
           const p = { x: (hand.pinchPt.x - 0.5) * ctx.stage.aspect, y: 0.5 - hand.pinchPt.y };
-          if (triggerBurst(p.x, p.y, f.t)) didBurst = true;
+          if (triggerBurst(p.x, p.y, f.t, 'pinch')) didBurst = true;
         }
         pinchState.set(hand.id, hand.pinching);
       }
@@ -351,8 +356,8 @@ export function orbit(): Demo {
     },
 
     dispose() {
-      canvas?.removeEventListener('click', onCanvasClick);
-      canvas = null;
+      clickTarget?.removeEventListener('click', onCanvasClick);
+      clickTarget = null;
       pointGeo.dispose();
       pointMats.forEach((material) => material.dispose());
       ringGeos.forEach((geometry) => geometry.dispose());
@@ -360,6 +365,7 @@ export function orbit(): Demo {
       burstRing?.geometry.dispose();
       burstRing?.material.dispose();
       anchorGeo?.dispose();
+      centralStarMat?.dispose();
       anchorMats.forEach((material) => material.dispose());
     },
   };

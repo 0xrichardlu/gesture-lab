@@ -63,6 +63,13 @@ for (const id of ids) {
   for (let i = 0; i <= 30; i++) await page.mouse.move(...at(0.25 + i * 0.015, 0.35 + Math.sin(i / 5) * 0.12), { steps: 2 });
   await page.mouse.up();
   await page.mouse.click(...at(0.5, 0.5));
+  if (id === 'orbit') {
+    try {
+      await page.waitForFunction(() => (window).__lab?.demo?.debug?.burstSource === 'click', null, { timeout: 5000 });
+    } catch {
+      problems.push('[orbit] canvas click did not trigger a supernova');
+    }
+  }
   await page.mouse.move(...at(0.3, 0.3));
   await page.mouse.down({ button: 'right' });
   for (let i = 0; i <= 20; i++) await page.mouse.move(...at(0.3 + i * 0.02, 0.3 + i * 0.01), { steps: 2 });
