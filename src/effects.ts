@@ -52,7 +52,7 @@ export const EFFECTS: EffectEntry[] = [
   },
   {
     id: 'orbit', title: 'Orbit',
-    blurb: 'Shape a binary-star orbit with your hands. Open palms pull in stardust; fists send it flying; bring both hands together for a supernova.',
+    blurb: 'Protect your silhouette in a 45-second cosmic run. Open palms catch cyan shards, fists repel void hazards, and a clap clears danger in a supernova.',
     load: () => import('./demos/orbit').then((m) => m.orbit),
   },
   {

@@ -62,10 +62,15 @@ for (const id of ids) {
   await page.mouse.down();
   for (let i = 0; i <= 30; i++) await page.mouse.move(...at(0.25 + i * 0.015, 0.35 + Math.sin(i / 5) * 0.12), { steps: 2 });
   await page.mouse.up();
+  if (id === 'orbit') {
+    await page.waitForFunction(() => (window).__lab?.demo?.debug?.game?.phase === 'playing' && (window).__lab?.demo?.debug?.game?.shards > 0, null, { timeout: 8000 });
+  }
   await page.mouse.click(...at(0.5, 0.5));
   if (id === 'orbit') {
     try {
       await page.waitForFunction(() => (window).__lab?.demo?.debug?.burstSource === 'click', null, { timeout: 5000 });
+      const state = await page.evaluate(() => (window).__lab.demo.debug.game);
+      if (state.shield !== 3 || state.timeLeft > 45 || state.shards < 1) problems.push(`[orbit] game did not enter the expected initial state: ${JSON.stringify(state)}`);
     } catch {
       problems.push('[orbit] canvas click did not trigger a supernova');
     }

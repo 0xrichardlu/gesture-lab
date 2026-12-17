@@ -60,14 +60,14 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Clap | a wave of synchronized flashes spreads out from your hands |
 
 ### Orbit
-Steer a binary-star gravity field through the camera image. Stardust curls around your open palms, a fist pushes it away, and bringing both hands together sparks a supernova. The particles scatter, then settle back into a slow central orbit.
+Protect your silhouette as the core in a 45-second starfield run. Catch cyan shards with open palms to build a x5 combo; magenta void shards home in on your outline, so push them away with a fist or clear nearby hazards with a clap-powered supernova. You have three shield pips. Shards travel in real perspective, passing behind your body or sweeping in front of it according to their depth.
 
 | Gesture | Effect |
 |---|---|
-| Open palm | attracts nearby stardust |
-| Make a fist | repels the stars |
-| Move both open palms | shapes a binary-star orbit |
-| Bring both hands together | triggers a supernova |
+| Open palm | pulls cyan shards close enough to catch |
+| Make a fist | pushes void shards away from your silhouette |
+| Bring both hands together | triggers a supernova and clears nearby hazards |
+| Mouse mode: right-drag / hold `F` / click | attract / repel / supernova; click after a run to restart |
 
 ### Garden
 Your fingertip draws a vine that grows along the path, sprouting leaves, curling tendrils and flowers: five-petal cups, spiralling roses and daisies. Leaves come in ovate, heart and lance shapes, folded along the midrib, with veins and backlit translucency. Petals are curved meshes with veins, translucency and a velvety sheen. Everything picks up the ambient color of your scene and casts soft shadows onto the video. Nothing is keyframed: each vine has a spring skeleton that sways in a moving wind field and bends away when your hand brushes through, leaves and flower heads swing on their own springs, leaves unfurl as the tip grows past, flowers start as buds, and wilting leaves drift down.
