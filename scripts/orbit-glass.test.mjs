@@ -127,3 +127,23 @@ test('state stays finite for odd time steps and broken landmarks', () => {
   run(o, [hand(0.1, 0)], 0.3);
   assert.ok(allFinite(o));
 });
+
+test('a game body bounces off a moving finger and reports whether the hand is open', async () => {
+  const { touchHands } = await import('../src/demos/orbit-glass.ts');
+  const o = createGlassOrbs(1);
+  // a closed hand moving right at 2 fh/s
+  stepGlassOrbs(o, [hand(0, 0, 0.1)], DT);
+  stepGlassOrbs(o, [hand(2 * DT, 0, 0.1)], DT);
+  for (let i = 0; i < 20; i++) stepGlassOrbs(o, [hand(2 * DT * (i + 2), 0, 0.1)], DT);
+  const st = o.hands[0];
+  const b = { x: st.palmX + 0.02, y: st.palmY, vx: -0.1, vy: 0, r: 0.03 };
+  const t = touchHands(o, b);
+  assert.equal(t.slot, 0);
+  assert.equal(t.open, false);
+  assert.ok(b.vx > 1.0, `body only moves at ${b.vx.toFixed(2)}`);
+  const far = touchHands(o, { x: 5, y: 5, vx: 0, vy: 0, r: 0.03 });
+  assert.equal(far.slot, -1);
+  const o2 = createGlassOrbs(1);
+  run(o2, [hand(0, 0)], 0.2);
+  assert.equal(touchHands(o2, { x: o2.hands[0].palmX, y: o2.hands[0].palmY, vx: 0, vy: 0, r: 0.03 }).open, true);
+});

@@ -63,6 +63,8 @@ for (const id of ids) {
   for (let i = 0; i <= 30; i++) await page.mouse.move(...at(0.25 + i * 0.015, 0.35 + Math.sin(i / 5) * 0.12), { steps: 2 });
   await page.mouse.up();
   if (id === 'orbit') {
+    // A round waits for an open palm or a click; the drag above may already have clicked
+    if (await page.evaluate(() => (window).__lab?.demo?.debug?.game?.phase === 'ready')) await page.mouse.click(...at(0.5, 0.5));
     await page.waitForFunction(() => (window).__lab?.demo?.debug?.game?.phase === 'playing' && (window).__lab?.demo?.debug?.game?.shards > 0, null, { timeout: 8000 });
   }
   await page.mouse.click(...at(0.5, 0.5));

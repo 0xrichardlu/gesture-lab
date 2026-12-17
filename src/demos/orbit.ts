@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import type { Frame, Hand } from '../core/gestures';
+import type { Frame } from '../core/gestures';
 import { CLARITY_GLSL } from '../core/stage';
 import type { Demo, DemoCtx } from './types';
 import { ClapDetector } from './orbit-physics';
-import { burstGlassOrbs, createGlassOrbs, heldCount, orbDepth, orbEngaged, stepGlassOrbs, type OrbHand } from './orbit-glass';
-import { advanceOrbitGame, awardOrbitBonus, collectOrbitShard, createOrbitGameState, damageOrbitCore, type OrbitGameState } from './orbit-game';
+import { burstGlassOrbs, createGlassOrbs, heldCount, orbDepth, orbEngaged, stepGlassOrbs, touchHands, type ContactBody, type HandTouch, type OrbHand } from './orbit-glass';
+import { READY_HOLD, advanceOrbitGame, awardOrbitBonus, collectOrbitShard, createOrbitGameState, damageOrbitCore, deflectOrbitHazard, orbitDifficulty, startOrbitGame, useSupernova, type OrbitGameState } from './orbit-game';
 
 /*
  * Orbit: a ring of glass planets circles you in your own, untouched room. Every orb is a small ball
@@ -22,10 +22,23 @@ const CAMERA_DISTANCE = 10;
 type ShardKind = 'star' | 'void';
 interface GameShard {
   kind: ShardKind;
-  x: number; y: number; z: number;
+  /** Screen position (0..1, y down) and velocity per second */
+  x: number; y: number;
   vx: number; vy: number;
+  r: number;
   phase: number;
+  /** Obsidian: seconds left of the warning flash before it launches, its cruise speed,
+   *  seconds left of not homing after a swat, and whether a hand ever swatted it */
+  warn: number; speed: number; loose: number; swatted: boolean;
+  /** Gold: a hand batted it (it no longer steers) */
+  batted: boolean;
+  /** Contact flash, 0..1 */
+  hit: number;
 }
+interface Popup { text: string; x: number; y: number; age: number; color: string }
+
+const CORE_RADIUS = 0.085;     // the chest core obsidian must not reach (frame heights)
+const CORE_DROP = 0.08;        // core sits this far below the ring centre
 
 const BEST_SCORE_KEY = 'gesture-lab-orbit-best';
 const readBestScore = () => {
@@ -191,6 +204,16 @@ export function orbit(): Demo {
   let game: OrbitGameState = createOrbitGameState(bestScore);
   let nextStarAt = 0.8;
   let nextVoidAt = 2.4;
+  let lastWave = 1;
+  let waveBanner = 9;           // seconds since the last wave banner appeared
+  let waveText = '';
+  let note = '';
+  let noteAge = 9;
+  let coreFlash = 0;
+  let overFor = 0, againHold = 0;
+  const popups: Popup[] = [];
+  const contact: ContactBody = { x: 0, y: 0, vx: 0, vy: 0, r: 0 };
+  const touch: HandTouch = { slot: -1, impact: 0, open: false };
   let gameTimeLast = Number.NaN;
   let damageFlash = 0;
   let randomSeed = 0x71a4d39b;
@@ -228,7 +251,8 @@ export function orbit(): Demo {
       cleared++;
     }
     if (cleared) {
-      awardOrbitBonus(game, cleared * 25);
+      const pts = awardOrbitBonus(game, cleared * 25);
+      if (pts) popup(`+${pts}`, x, y);
       syncBestScore();
     }
   };
@@ -242,100 +266,123 @@ export function orbit(): Demo {
     clearHazardsNear(x, y, 0.42);
   };
 
-  const triggerBurst = (x: number, y: number, time: number, source: string) => {
-    if (!clap.trigger(time)) return false;
+  const popup = (text: string, x: number, y: number, color = 'rgba(255, 226, 160, 1)') => {
+    popups.push({ text, x, y, age: 0, color });
+    if (popups.length > 12) popups.shift();
+  };
+  const showNote = (text: string) => { note = text; noteAge = 0; };
+
+  /** A supernova costs a charge (gold charges it) */
+  const fireSupernova = (x: number, y: number, time: number, source: string) => {
+    if (!useSupernova(game)) { showNote('No supernova charge · catch gold to charge it'); return false; }
     emitSupernova(x, y, time, source);
     return true;
   };
+  const triggerBurst = (x: number, y: number, time: number, source: string) => {
+    if (!clap.trigger(time)) return false;
+    return fireSupernova(x, y, time, source);
+  };
+
+  const coreX = () => centerX;
+  const coreY = () => centerY + CORE_DROP;
 
   const spawnShard = (kind: ShardKind) => {
-    const edge = Math.floor(random() * 4);
-    const x = edge < 2 ? (edge === 0 ? 0.04 : 0.96) : 0.08 + random() * 0.84;
-    const y = edge >= 2 ? (edge === 2 ? 0.08 : 0.92) : 0.12 + random() * 0.76;
-    const z = kind === 'star' ? -1.8 + random() * 3.2 : -2.4 + random() * 1.4;
-    const shard: GameShard = { kind, x, y, z, vx: 0, vy: 0, phase: random() * Math.PI * 2 };
-    const target = kind === 'void' && ctx.stage.body.present ? ctx.stage.body.centroid : { x: 0.5, y: 0.5 };
-    if (kind === 'void') {
-      const dx = (target.x - x) * ctx.stage.aspect, dy = target.y - y;
-      const d = Math.hypot(dx, dy) || 1;
-      shard.vx = dx / d / ctx.stage.aspect * (0.045 + game.elapsed * 0.0007);
-      shard.vy = dy / d * (0.045 + game.elapsed * 0.0007);
+    const aspect = ctx.stage.aspect;
+    const shard: GameShard = {
+      kind, x: 0, y: 0, vx: 0, vy: 0, r: kind === 'star' ? 0.03 : 0.036, phase: random() * Math.PI * 2,
+      warn: 0, speed: 0, loose: 0, swatted: false, batted: false, hit: 0,
+    };
+    if (kind === 'star') {
+      // Gold drifts in from any edge through the space your hands can reach around the ring
+      const edge = Math.floor(random() * 4);
+      shard.x = edge < 2 ? (edge === 0 ? -0.03 : 1.03) : 0.1 + random() * 0.8;
+      shard.y = edge >= 2 ? (edge === 2 ? -0.03 : 1.03) : 0.12 + random() * 0.6;
+      const tx = Math.min(0.9, Math.max(0.1, centerX + (random() * 2 - 1) * 0.42 / aspect));
+      const ty = Math.min(0.85, Math.max(0.12, centerY + (random() - 0.5) * 0.32));
+      const dx = (tx - shard.x) * aspect, dy = ty - shard.y, d = Math.hypot(dx, dy) || 1;
+      const v = 0.1 + random() * 0.04;
+      shard.vx = dx / d * v / aspect; shard.vy = dy / d * v;
     } else {
-      shard.vx = (0.5 - x) * 0.018 + (random() - 0.5) * 0.025;
-      shard.vy = (0.5 - y) * 0.018 + (random() - 0.5) * 0.025;
+      // Obsidian appears inside the left, right or top edge and flashes before it comes for the core
+      const edge = Math.floor(random() * 3);
+      shard.x = edge === 0 ? 0.05 : edge === 1 ? 0.95 : 0.12 + random() * 0.76;
+      shard.y = edge === 2 ? 0.08 : 0.1 + random() * 0.45;
+      const diff = orbitDifficulty(game.elapsed);
+      shard.warn = diff.warnTime;
+      shard.speed = diff.voidSpeed;
     }
     shards.push(shard);
   };
 
-  const updateShardWorld = (dt: number, hands: readonly Hand[]) => {
-    const body = ctx.stage.body;
-    const core = body.present ? body.centroid : { x: 0.5, y: 0.5 };
+  const updateShardWorld = (dt: number) => {
+    if (game.phase !== 'playing' || game.paused || dt <= 0) return;
+    const aspect = ctx.stage.aspect;
+    const stepCount = Math.max(1, Math.ceil(dt / 0.02));
+    const step = dt / stepCount;
     for (let i = shards.length - 1; i >= 0; i--) {
       const shard = shards[i];
       let removed = false;
-      const stepCount = Math.max(1, Math.ceil(dt / 0.04));
-      const step = dt / stepCount;
-      for (let s = 0; s < stepCount; s++) {
-        if (game.phase !== 'playing' || step <= 0) break;
-        for (let h = 0; h < Math.min(hands.length, MAX_HANDS); h++) {
-          const hand = hands[h];
-          const sign = hand.openness > 0.55 ? 1 : hand.openness < 0.3 ? -1 : 0;
-          if (!sign) continue;
-          const dx = (hand.palm.x - shard.x) * ctx.stage.aspect;
-          const dy = hand.palm.y - shard.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 > 0.72) continue;
-          const force = sign * 0.92 * Math.exp(-d2 / 0.19) / Math.sqrt(d2 + 0.012);
-          shard.vx += (dx / ctx.stage.aspect) * force * step;
-          shard.vy += dy * force * step;
-        }
-
+      for (let s = 0; s < stepCount && !removed && game.phase === 'playing'; s++) {
         if (shard.kind === 'void') {
-          const dx = (core.x - shard.x) * ctx.stage.aspect;
-          const dy = core.y - shard.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const pull = 0.035 + game.elapsed * 0.00055;
-          shard.vx += dx / d / ctx.stage.aspect * pull * step;
-          shard.vy += dy / d * pull * step;
+          if (shard.warn > 0) {
+            shard.warn -= step;
+            if (shard.warn > 0) continue;
+          }
+          if (shard.loose > 0) {
+            shard.loose -= step;
+            const damp = Math.exp(-step * 0.6);
+            shard.vx *= damp; shard.vy *= damp;
+          } else {
+            // Home in on the core, turning smoothly
+            const dx = (coreX() - shard.x) * aspect, dy = coreY() - shard.y, d = Math.hypot(dx, dy) || 1;
+            const k = Math.min(1, step * 1.6);
+            shard.vx += (dx / d * shard.speed / aspect - shard.vx) * k;
+            shard.vy += (dy / d * shard.speed - shard.vy) * k;
+          }
         }
-
-        const speed = Math.hypot(shard.vx * ctx.stage.aspect, shard.vy);
-        const maxSpeed = 0.32;
-        if (speed > maxSpeed) { shard.vx *= maxSpeed / speed; shard.vy *= maxSpeed / speed; }
-        const damping = Math.exp(-step * 0.18);
-        shard.vx *= damping; shard.vy *= damping;
         shard.x += shard.vx * step;
         shard.y += shard.vy * step;
 
-        if (shard.kind === 'star') {
-          for (let h = 0; h < Math.min(hands.length, MAX_HANDS); h++) {
-            const hand = hands[h];
-            if (hand.openness <= 0.55) continue;
-            if (Math.hypot((hand.palm.x - shard.x) * ctx.stage.aspect, hand.palm.y - shard.y) <= 0.075) {
-              collectOrbitShard(game);
-              syncBestScore();
-              removed = true;
-              break;
-            }
-          }
-        } else {
-          const overlap = shard.z <= 0 && (body.present
-            ? body.sample(shard.x, shard.y) >= 0.5
-            : Math.hypot((shard.x - core.x) * ctx.stage.aspect, shard.y - core.y) <= 0.055);
-          if (overlap) {
-            if (damageOrbitCore(game)) damageFlash = 1;
+        // The hand is solid for game objects too (orbit space, same colliders as the glass)
+        contact.x = (shard.x - centerX) * aspect; contact.y = centerY - shard.y;
+        contact.vx = shard.vx * aspect; contact.vy = -shard.vy; contact.r = shard.r;
+        touchHands(orbs, contact, touch);
+        if (touch.slot >= 0) {
+          if (shard.kind === 'star' && touch.open) {
+            const pts = collectOrbitShard(game);
+            if (pts) popup(game.combo > 1 ? `+${pts} ×${game.combo}` : `+${pts}`, shard.x, shard.y);
             syncBestScore();
             removed = true;
+            break;
           }
+          shard.x = contact.x / aspect + centerX; shard.y = centerY - contact.y;
+          shard.vx = contact.vx / aspect; shard.vy = -contact.vy;
+          const sp = Math.hypot(shard.vx * aspect, shard.vy);
+          if (sp > 2.5) { shard.vx *= 2.5 / sp; shard.vy *= 2.5 / sp; }
+          shard.hit = Math.min(1, Math.max(shard.hit, 0.4 + touch.impact));
+          if (shard.kind === 'star') shard.batted = true;
+          else { shard.loose = 1.2; shard.swatted = true; shard.warn = 0; }
         }
 
-        if (removed || shard.x < -0.08 || shard.x > 1.08 || shard.y < -0.08 || shard.y > 1.08) {
+        if (shard.kind === 'void' && shard.warn <= 0
+            && Math.hypot((shard.x - coreX()) * aspect, shard.y - coreY()) < CORE_RADIUS + shard.r) {
+          if (damageOrbitCore(game)) { damageFlash = 1; coreFlash = 1; }
+          syncBestScore();
           removed = true;
           break;
+        }
+        if (shard.x < -0.08 || shard.x > 1.08 || shard.y < -0.08 || shard.y > 1.08) {
+          if (shard.kind === 'void' && shard.swatted) {
+            const pts = deflectOrbitHazard(game);
+            if (pts) popup(`+${pts}`, Math.min(0.95, Math.max(0.05, shard.x)), Math.min(0.92, Math.max(0.1, shard.y)), 'rgba(200, 220, 255, 1)');
+            syncBestScore();
+          }
+          removed = true;
         }
       }
       if (removed) { shards.splice(i, 1); continue; }
       shard.phase += dt * (shard.kind === 'star' ? 1.8 : -1.35);
+      shard.hit *= Math.exp(-dt * 5);
     }
   };
 
@@ -344,6 +391,11 @@ export function orbit(): Demo {
     game = createOrbitGameState(bestScore);
     nextStarAt = 0.8;
     nextVoidAt = 2.4;
+    lastWave = 1;
+    waveBanner = 9;
+    noteAge = 9;
+    coreFlash = 0;
+    popups.length = 0;
     damageFlash = 0;
     pendingClick = null;
     burstAt = -Infinity;
@@ -373,11 +425,13 @@ export function orbit(): Demo {
     for (const shard of shards) {
       if (n >= MAX_SPRITES) break;
       const s = sprites[n++];
-      s.sx = shard.x; s.sy = shard.y; s.depth = shard.z;
-      s.r = shard.kind === 'star' ? 0.03 : 0.036;
+      // Game objects are always in front of you, where your hands can reach them
+      s.sx = shard.x; s.sy = shard.y; s.depth = 0.9;
+      s.r = shard.r;
       s.kind = shard.kind === 'star' ? 1 : 2;
       s.seed = ((shard.phase * 0.159) % 1 + 1) % 1;
-      s.hit = 0;
+      // Obsidian about to launch flashes as a warning
+      s.hit = shard.warn > 0 ? 0.35 + 0.35 * Math.sin(shard.warn * 22) : shard.hit;
     }
     order.length = 0;
     for (let i = 0; i < n; i++) order.push(sprites[i]);
@@ -418,6 +472,21 @@ export function orbit(): Demo {
     const w = ctx.stage.width, h = ctx.stage.height;
     g.clearRect(0, 0, w, h);
     if (game.phase === 'over' && game.score > bestScore) syncBestScore();
+    const playing = game.phase === 'playing' || game.phase === 'countdown';
+
+    // The core you guard: a faint ring on your chest, red when hit
+    if (game.phase === 'playing' || game.phase === 'countdown') {
+      const cx = coreX() * w, cy = coreY() * h, r = CORE_RADIUS * h;
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 380);
+      g.save();
+      g.strokeStyle = coreFlash > 0.02
+        ? `rgba(255, 110, 120, ${0.5 + 0.5 * coreFlash})`
+        : `rgba(255, 236, 200, ${0.42 + 0.2 * pulse})`;
+      g.lineWidth = 1.5 + coreFlash * 2;
+      g.setLineDash([4, 6]);
+      g.beginPath(); g.arc(cx, cy, r * (1 + 0.04 * pulse + coreFlash * 0.3), 0, Math.PI * 2); g.stroke();
+      g.restore();
+    }
 
     // A thin strip of type, no panel: the room stays the picture
     g.save();
@@ -436,41 +505,110 @@ export function orbit(): Demo {
       g.fillStyle = 'rgba(255, 222, 150, 1)';
       g.fillText(`×${game.combo}`, 30 + g.measureText(scoreText).width, 62);
     }
-    g.textAlign = 'right';
-    g.font = '300 22px system-ui, sans-serif';
-    g.fillStyle = game.timeLeft <= 10 ? 'rgba(255, 170, 180, 1)' : 'rgba(255, 255, 255, 0.95)';
-    g.fillText(`${Math.ceil(game.timeLeft)}`, w - 24, 52);
-    g.textAlign = 'left';
-    for (let i = 0; i < 3; i++) {
-      g.beginPath(); g.arc(w - 58 + i * 14, 66, 3.6, 0, Math.PI * 2);
-      if (i < game.shield) { g.fillStyle = 'rgba(255, 214, 150, 1)'; g.fill(); }
-      else { g.strokeStyle = 'rgba(255, 255, 255, 0.6)'; g.lineWidth = 1; g.stroke(); }
+    if (playing) {
+      g.textAlign = 'right';
+      g.font = '300 22px system-ui, sans-serif';
+      g.fillStyle = game.timeLeft <= 10 ? 'rgba(255, 170, 180, 1)' : 'rgba(255, 255, 255, 0.95)';
+      g.fillText(`${Math.ceil(game.timeLeft)}`, w - 24, 52);
+      g.textAlign = 'left';
+      // shields (circles) and supernova charges (diamonds, with a thin bar toward the next one)
+      for (let i = 0; i < 3; i++) {
+        g.beginPath(); g.arc(w - 58 + i * 14, 66, 3.6, 0, Math.PI * 2);
+        if (i < game.shield) { g.fillStyle = 'rgba(255, 214, 150, 1)'; g.fill(); }
+        else { g.strokeStyle = 'rgba(255, 255, 255, 0.6)'; g.lineWidth = 1; g.stroke(); }
+      }
+      for (let i = 0; i < 2; i++) {
+        const x = w - 44 + i * 14, y = 82;
+        g.beginPath(); g.moveTo(x, y - 4.5); g.lineTo(x + 4, y); g.lineTo(x, y + 4.5); g.lineTo(x - 4, y); g.closePath();
+        if (i < game.charge) { g.fillStyle = 'rgba(170, 215, 255, 1)'; g.fill(); }
+        else { g.strokeStyle = 'rgba(255, 255, 255, 0.6)'; g.lineWidth = 1; g.stroke(); }
+      }
+      if (game.charge < 2) {
+        g.fillStyle = 'rgba(255, 255, 255, 0.25)'; g.fillRect(w - 48, 91, 26, 2);
+        g.fillStyle = 'rgba(170, 215, 255, 0.95)'; g.fillRect(w - 48, 91, 26 * game.goldToCharge / 4, 2);
+      }
     }
     g.restore();
 
-    if (game.phase === 'countdown' || game.phase === 'over') {
+    // Floating points where they were earned
+    g.save();
+    g.textAlign = 'center';
+    g.font = '600 15px system-ui, sans-serif';
+    g.shadowColor = 'rgba(0, 6, 18, 0.7)'; g.shadowBlur = 6;
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      p.age += dt;
+      if (p.age > 1.1) { popups.splice(i, 1); continue; }
+      g.globalAlpha = Math.min(1, (1.1 - p.age) * 2.5);
+      g.fillStyle = p.color;
+      g.fillText(p.text, p.x * w, p.y * h - 18 - p.age * 34);
+    }
+    g.restore();
+
+    const centerText = (lines: [string, string, number][], cy: number) => {
       g.save();
-      const cy = h * 0.5;
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.shadowColor = 'rgba(0, 6, 18, 0.8)'; g.shadowBlur = 16;
-      g.fillStyle = 'rgba(236, 242, 255, 0.9)'; g.font = '600 11px system-ui, sans-serif';
-      g.fillText(game.phase === 'over' ? 'CORE SECURED' : 'STARDUST GUARD', w / 2, cy - 54);
-      if (game.phase === 'countdown') {
-        g.fillStyle = '#fff'; g.font = '200 64px system-ui, sans-serif';
-        g.fillText(String(Math.max(1, Math.ceil(game.countdown))), w / 2, cy);
-        g.fillStyle = 'rgba(255, 255, 255, 0.92)'; g.font = '13px system-ui, sans-serif';
-        g.fillText('Open palm catches gold · swat obsidian away · clap to ripple the room', w / 2, cy + 52);
-      } else {
-        g.fillStyle = '#fff'; g.font = '200 48px system-ui, sans-serif';
-        g.fillText(String(game.score), w / 2, cy - 6);
-        g.fillStyle = 'rgba(255, 255, 255, 0.9)'; g.font = '12px system-ui, sans-serif';
-        g.fillText(`BEST  ${bestScore}`, w / 2, cy + 34);
-        g.fillText('Tap or click to play again', w / 2, cy + 58);
-      }
+      let y = cy;
+      for (const [text, font, gap] of lines) { g.font = font; g.fillStyle = 'rgba(255, 255, 255, 0.95)'; g.fillText(text, w / 2, y); y += gap; }
+      g.restore();
+    };
+
+    // Wave banners and short notes
+    waveBanner += dt;
+    if (waveBanner < 2.2 && game.phase === 'playing') {
+      g.save(); g.globalAlpha = Math.min(1, (2.2 - waveBanner) * 1.5, waveBanner * 5);
+      centerText([[waveText, '600 15px system-ui, sans-serif', 0]], h * 0.2);
+      g.restore();
+    }
+    noteAge += dt;
+    if (noteAge < 2 && game.phase === 'playing') {
+      g.save(); g.globalAlpha = Math.min(1, (2 - noteAge) * 1.5);
+      centerText([[note, '13px system-ui, sans-serif', 0]], h * 0.26);
       g.restore();
     }
 
+    if (game.phase === 'ready') {
+      const cy = h * 0.42;
+      centerText([
+        ['STARDUST GUARD', '600 11px system-ui, sans-serif', 34],
+        ['Raise an open palm to start', '300 24px system-ui, sans-serif', 30],
+        ['or click', '12px system-ui, sans-serif', 30],
+        ['Catch gold with an open palm · swat obsidian away from the ring on your chest', '13px system-ui, sans-serif', 0],
+      ], cy);
+      if (game.readyHold > 0) {
+        g.save();
+        g.strokeStyle = 'rgba(255, 226, 160, 0.95)'; g.lineWidth = 3; g.lineCap = 'round';
+        g.beginPath();
+        g.arc(w / 2, cy - 64, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, game.readyHold / READY_HOLD));
+        g.stroke(); g.restore();
+      }
+    } else if (game.phase === 'countdown' && !game.paused) {
+      centerText([
+        ['STARDUST GUARD', '600 11px system-ui, sans-serif', 54],
+        [String(Math.max(1, Math.ceil(game.countdown))), '200 64px system-ui, sans-serif', 52],
+        ['Gold charges your supernova · clap or click to fire it', '13px system-ui, sans-serif', 0],
+      ], h * 0.5 - 54);
+    } else if (game.phase === 'over') {
+      const breached = game.outcome === 'breached';
+      centerText([
+        [breached ? 'CORE BREACHED' : 'CORE SECURED', '600 11px system-ui, sans-serif', 48],
+        [String(game.score), '200 48px system-ui, sans-serif', 40],
+        [`BEST  ${bestScore}`, '12px system-ui, sans-serif', 24],
+        ['Raise an open palm or click to play again', '12px system-ui, sans-serif', 0],
+      ], h * 0.5 - 54);
+    }
+    if (game.paused) {
+      g.fillStyle = 'rgba(10, 14, 24, 0.28)';
+      g.fillRect(0, 0, w, h);
+      centerText([
+        ['PAUSED', '600 13px system-ui, sans-serif', 28],
+        ['Step back into view to continue', '13px system-ui, sans-serif', 0],
+      ], h * 0.5);
+    }
+
     damageFlash = Math.max(0, damageFlash - dt * 1.8);
+    coreFlash = Math.max(0, coreFlash - dt * 2);
   };
 
   return {
@@ -491,7 +629,10 @@ export function orbit(): Demo {
         game: {
           phase: game.phase, countdown: game.countdown, timeLeft: game.timeLeft, elapsed: game.elapsed,
           score: game.score, combo: game.combo, shield: game.shield, shards: shards.length,
-          objects: shards.map(({ kind, x, y, z }) => ({ kind, x, y, z })),
+          charge: game.charge, paused: game.paused, wave: orbitDifficulty(game.elapsed).wave,
+          outcome: game.outcome, readyHold: game.readyHold,
+          core: { x: centerX, y: centerY + CORE_DROP },
+          objects: shards.map(({ kind, x, y, warn, swatted }) => ({ kind, x, y, warn, swatted })),
         },
       };
     },
@@ -506,7 +647,7 @@ export function orbit(): Demo {
       c.stage.bloom.strength = 0.45;
       c.stage.bloom.radius = 0.35;
       c.stage.bloom.threshold = 1.05;
-      c.setHint('Bat the glass with your hand · open palm gathers a handful · close or flick to throw · clap to ripple the room');
+      c.setHint('Bat the glass · catch gold with an open palm · swat obsidian away from your chest · clap (charged by gold) for a supernova');
       bgU.uAspect.value = c.stage.aspect;
       c.stage.setBgHooks({ head: BG_HEAD, warp: BG_WARP, post: BG_POST }, bgU);
       orbU.uVideo.value = c.stage.videoTex;
@@ -570,18 +711,32 @@ export function orbit(): Demo {
         gameTimeLast = f.t;
       }
       const previousPhase = game.phase;
-      advanceOrbitGame(game, gameDt);
+      const present = ctx.stage.body.present || f.hands.length > 0;
+      const openPalm = f.hands.some((hand) => hand.openness > 0.6);
+      advanceOrbitGame(game, gameDt, { openPalm, present });
+      // After a round, an open palm held a moment (once the result has been seen) plays again
+      if (game.phase === 'over') {
+        overFor += gameDt;
+        againHold = openPalm && overFor > 2 ? againHold + gameDt : 0;
+        if (againHold >= 0.8) { restartGame(); startOrbitGame(game); }
+      } else { overFor = 0; againHold = 0; }
       if (previousPhase !== 'over' && game.phase === 'over') syncBestScore();
-      if (game.phase === 'playing') {
-        const starCount = shards.filter((shard) => shard.kind === 'star').length;
-        const voidCount = shards.filter((shard) => shard.kind === 'void').length;
+      if (game.phase === 'playing' && !game.paused) {
+        const diff = orbitDifficulty(game.elapsed);
+        if (diff.wave !== lastWave) {
+          lastWave = diff.wave;
+          waveBanner = 0;
+          waveText = diff.wave === 2 ? 'WAVE 2 · obsidian comes faster' : 'WAVE 3 · the storm';
+        }
+        let starCount = 0, voidCount = 0;
+        for (const shard of shards) { if (shard.kind === 'star') starCount++; else voidCount++; }
         if (game.elapsed >= nextStarAt && starCount < 6) {
           spawnShard('star');
-          nextStarAt = game.elapsed + Math.max(0.82, 1.35 - game.elapsed * 0.008);
+          nextStarAt = game.elapsed + diff.starEvery;
         }
-        if (game.elapsed >= nextVoidAt && voidCount < 4) {
+        if (game.elapsed >= nextVoidAt && voidCount < diff.maxVoids) {
           spawnShard('void');
-          nextVoidAt = game.elapsed + Math.max(1.55, 2.45 - game.elapsed * 0.012);
+          nextVoidAt = game.elapsed + diff.voidEvery;
         }
       }
 
@@ -616,22 +771,21 @@ export function orbit(): Demo {
       }
 
       if (pendingClick) {
-        if (game.phase === 'over') restartGame();
-        else if (game.phase === 'playing') triggerBurst(pendingClick.x, pendingClick.y, f.t, 'click');
+        if (game.phase === 'over') { restartGame(); startOrbitGame(game); }
+        else if (game.phase === 'ready') startOrbitGame(game);
+        else if (game.phase === 'playing' && !game.paused) triggerBurst(pendingClick.x, pendingClick.y, f.t, 'click');
         pendingClick = null;
       }
-      if (game.phase === 'playing' && handCount === 2) {
+      if (game.phase === 'playing' && !game.paused && handCount === 2) {
         const a = f.hands[0].palm, b = f.hands[1].palm;
         const distance = Math.hypot((a.x - b.x) * aspect, a.y - b.y);
-        if (clap.update(distance, f.t)) {
-          emitSupernova((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, f.t, 'clap');
-        }
+        if (clap.update(distance, f.t)) fireSupernova((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, f.t, 'clap');
       } else {
         clap.update(Number.NaN, f.t);
       }
       // (No pinch-to-burst: a pinch happens by accident while closing the hand)
       stepGlassOrbs(orbs, orbHands, dt);
-      updateShardWorld(gameDt, f.hands);
+      updateShardWorld(gameDt);
       writeSprites();
 
       // Supernova: a refraction ripple travelling through the room

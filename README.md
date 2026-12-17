@@ -60,15 +60,16 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Clap | a wave of synchronized flashes spreads out from your hands |
 
 ### Orbit
-A ring of glass planets circles you in your own, untouched room. Every orb is a small ball lens that shows the real room behind it upside down and magnified; the near side of the ring passes in front of you and casts soft shadows on you, the far side passes behind you. Your hand is solid among them: fingers and palm bat and push the glass with the hand's own speed, and every touch rings with light. Open a palm and a handful gathers into a loose pile in front of it; close the hand or flick it and they are thrown, then drift back to the ring. A clap sends a refraction ripple through the room. On top runs a 45-second game: catch gold orbs with an open palm (x5 combo), swat smoky obsidian orbs away before they reach you, three shield pips.
+A ring of glass planets circles you in your own, untouched room. Every orb is a small ball lens that shows the real room behind it upside down and magnified; the near side of the ring passes in front of you and casts soft shadows on you, the far side passes behind you. Your hand is solid among them: fingers and palm bat and push the glass with the hand's own speed, and every touch rings with light. Open a palm and a handful gathers into a loose pile in front of it; close the hand or flick it and they are thrown, then drift back to the ring. A clap sends a refraction ripple through the room. On top runs Stardust Guard, a 45-second game that starts when you hold up an open palm (or click) and pauses when you step out of view. Guard the dashed core on your chest: smoky obsidian orbs flash at the edge of the frame, then home in on it. Swat them with any part of your hand (your hands and arms never cost a shield) and knock them out of the frame for +15; one that reaches the core costs one of three shields. Catch gold orbs with an open palm for 10 x combo (up to x5); every four gold charge a supernova (start with one, hold up to two), which a clap or click spends to clear nearby obsidian for +25 each. Three waves, each faster and busier.
 
 | Gesture | Effect |
 |---|---|
 | Move your hand through the ring | fingers and palm bat the glass orbs away, with a flash on contact |
 | Open palm | gathers a handful into a pile in front of the palm; catches gold orbs |
-| Close the hand, or flick it | throws the handful; a closed hand pushes obsidian orbs off course |
-| Bring both hands together | a ripple through the room that scatters orbs and clears nearby obsidian |
-| Mouse mode: drag / right-drag / hold `F` / click | bat / gather / throw / supernova; click after a run to restart |
+| Close the hand, or flick it | throws the handful |
+| Any part of the hand on obsidian | swats it away from your chest; out of the frame = +15 |
+| Bring both hands together | spends a supernova charge: a ripple through the room that scatters orbs and clears nearby obsidian |
+| Mouse mode: drag / right-drag / hold `F` / click | bat / gather / throw / supernova; click to start or restart a round |
 
 ### Garden
 Your fingertip draws a vine that grows along the path, sprouting leaves, curling tendrils and flowers: five-petal cups, spiralling roses and daisies. Leaves come in ovate, heart and lance shapes, folded along the midrib, with veins and backlit translucency. Petals are curved meshes with veins, translucency and a velvety sheen. Everything picks up the ambient color of your scene and casts soft shadows onto the video. Nothing is keyframed: each vine has a spring skeleton that sways in a moving wind field and bends away when your hand brushes through, leaves and flower heads swing on their own springs, leaves unfurl as the tip grows past, flowers start as buds, and wilting leaves drift down.

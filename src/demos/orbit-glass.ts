@@ -159,42 +159,79 @@ function updateHand(st: HandState, h: OrbHand | null | undefined, step: number) 
   st.pileY = st.palmY + (st.lm[19] - st.lm[1]) * 0.15;
 }
 
-/** Push orb i out of a circle (cx, cy, R) that moves at (cvx, cvy), and bounce it off */
-function resolveContact(o: GlassOrbs, i: number, cx: number, cy: number, R: number, cvx: number, cvy: number, fx: number, fy: number) {
-  let dx = o.x[i] - cx, dy = o.y[i] - cy;
+/** A round thing that can touch the hand (orbs use it internally; the game's gold and obsidian too) */
+export interface ContactBody { x: number; y: number; vx: number; vy: number; r: number }
+
+/**
+ * Push a body out of a circle (cx, cy, R) moving at (cvx, cvy) and bounce it off.
+ * Returns -1 without contact, else the impact speed (0 for a resting touch).
+ */
+function resolveContact(b: ContactBody, cx: number, cy: number, R: number, cvx: number, cvy: number, fx: number, fy: number): number {
+  let dx = b.x - cx, dy = b.y - cy;
   const d2 = dx * dx + dy * dy;
-  if (d2 >= R * R) return;
+  if (d2 >= R * R) return -1;
   let d = Math.sqrt(d2);
   if (d < 1e-6) { dx = fx; dy = fy; d = Math.hypot(dx, dy) || 1; }
   const nx = dx / d, ny = dy / d;
-  o.x[i] = cx + nx * R;
-  o.y[i] = cy + ny * R;
-  const rx = o.vx[i] - cvx, ry = o.vy[i] - cvy;
+  b.x = cx + nx * R;
+  b.y = cy + ny * R;
+  const rx = b.vx - cvx, ry = b.vy - cvy;
   const vn = rx * nx + ry * ny;
-  if (vn < 0) {
-    o.vx[i] -= (1 + RESTITUTION) * vn * nx;
-    o.vy[i] -= (1 + RESTITUTION) * vn * ny;
-    // a little friction along the surface, so a sweeping hand carries orbs along
-    const tx = rx - vn * nx, ty = ry - vn * ny;
-    o.vx[i] -= tx * 0.15; o.vy[i] -= ty * 0.15;
-    o.hit[i] = Math.max(o.hit[i], Math.min(1, 0.25 - vn / 1.2));
-  } else o.hit[i] = Math.max(o.hit[i], 0.15);
+  if (vn >= 0) return 0;
+  b.vx -= (1 + RESTITUTION) * vn * nx;
+  b.vy -= (1 + RESTITUTION) * vn * ny;
+  // a little friction along the surface, so a sweeping hand carries things along
+  const tx = rx - vn * nx, ty = ry - vn * ny;
+  b.vx -= tx * 0.15; b.vy -= ty * 0.15;
+  return -vn;
+}
+
+/** Collide a body with one hand's bones and palm; the largest impact, or -1 */
+function collideBody(b: ContactBody, st: HandState): number {
+  const rb = BONE_R * st.scale;
+  let impact = -1;
+  for (const [a, c] of BONES) {
+    const ax = st.lm[a * 2], ay = st.lm[a * 2 + 1], ex = st.lm[c * 2] - ax, ey = st.lm[c * 2 + 1] - ay;
+    const len2 = ex * ex + ey * ey;
+    const t = len2 > 1e-9 ? Math.min(1, Math.max(0, ((b.x - ax) * ex + (b.y - ay) * ey) / len2)) : 0;
+    const cvx = st.vel[a * 2] + (st.vel[c * 2] - st.vel[a * 2]) * t;
+    const cvy = st.vel[a * 2 + 1] + (st.vel[c * 2 + 1] - st.vel[a * 2 + 1]) * t;
+    // Fallback normal (body exactly on the bone): perpendicular to the bone
+    impact = Math.max(impact, resolveContact(b, ax + ex * t, ay + ey * t, b.r + rb, cvx, cvy, -ey || 0, ex || 1));
+  }
+  return Math.max(impact, resolveContact(b, st.palmX, st.palmY, b.r + PALM_R * st.scale, st.palmVx, st.palmVy, 0, 1));
+}
+
+const scratch: ContactBody = { x: 0, y: 0, vx: 0, vy: 0, r: 0 };
+function collideHand(o: GlassOrbs, i: number, st: HandState) {
+  scratch.x = o.x[i]; scratch.y = o.y[i]; scratch.vx = o.vx[i]; scratch.vy = o.vy[i]; scratch.r = o.radius[i];
+  const impact = collideBody(scratch, st);
+  if (impact < 0) return;
+  o.x[i] = scratch.x; o.y[i] = scratch.y; o.vx[i] = scratch.vx; o.vy[i] = scratch.vy;
+  o.hit[i] = Math.max(o.hit[i], impact > 0 ? Math.min(1, 0.25 + impact / 1.2) : 0.15);
   // A touched orb flies free for a moment instead of snapping straight back to the ring
   o.flight[i] = Math.max(o.flight[i], FLIGHT_TIME * 0.6);
 }
 
-function collideHand(o: GlassOrbs, i: number, st: HandState) {
-  const rb = BONE_R * st.scale;
-  for (const [a, b] of BONES) {
-    const ax = st.lm[a * 2], ay = st.lm[a * 2 + 1], ex = st.lm[b * 2] - ax, ey = st.lm[b * 2 + 1] - ay;
-    const len2 = ex * ex + ey * ey;
-    const t = len2 > 1e-9 ? Math.min(1, Math.max(0, ((o.x[i] - ax) * ex + (o.y[i] - ay) * ey) / len2)) : 0;
-    const cvx = st.vel[a * 2] + (st.vel[b * 2] - st.vel[a * 2]) * t;
-    const cvy = st.vel[a * 2 + 1] + (st.vel[b * 2 + 1] - st.vel[a * 2 + 1]) * t;
-    // Fallback normal (orb exactly on the bone): perpendicular to the bone
-    resolveContact(o, i, ax + ex * t, ay + ey * t, o.radius[i] + rb, cvx, cvy, -ey || 0, ex || 1);
+export interface HandTouch { slot: number; impact: number; open: boolean }
+
+/**
+ * Let a body (orbit space) touch the hands as they were in the last stepGlassOrbs: it is pushed out
+ * and bounced with the hand's velocity. slot is -1 if it touched nothing; open says whether that hand
+ * is gripping (held open).
+ */
+export function touchHands(o: GlassOrbs, b: ContactBody, out: HandTouch = { slot: -1, impact: 0, open: false }): HandTouch {
+  out.slot = -1; out.impact = 0; out.open = false;
+  if (![b.x, b.y, b.vx, b.vy, b.r].every(Number.isFinite)) return out;
+  for (let k = 0; k < o.hands.length; k++) {
+    const st = o.hands[k];
+    if (!st.active) continue;
+    const reach = st.scale * 2.8 + b.r;
+    if (Math.abs(b.x - st.palmX) > reach || Math.abs(b.y - st.palmY) > reach) continue;
+    const impact = collideBody(b, st);
+    if (impact >= 0 && (out.slot < 0 || impact > out.impact)) { out.slot = k; out.impact = impact; out.open = st.holding; }
   }
-  resolveContact(o, i, st.palmX, st.palmY, o.radius[i] + PALM_R * st.scale, st.palmVx, st.palmVy, 0, 1);
+  return out;
 }
 
 export function stepGlassOrbs(o: GlassOrbs, hands: readonly (OrbHand | null | undefined)[], dt: number): void {
