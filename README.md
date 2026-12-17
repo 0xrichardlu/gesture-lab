@@ -60,13 +60,13 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Clap | a wave of synchronized flashes spreads out from your hands |
 
 ### Orbit
-Protect your silhouette as the core in a 45-second starfield run. Catch cyan shards with open palms to build a x5 combo; magenta void shards home in on your outline, so push them away with a fist or clear nearby hazards with a clap-powered supernova. You have three shield pips. Shards travel in real perspective, passing behind your body or sweeping in front of it according to their depth. The star, your palms and the void shards are gravitational lenses: they bend your real room (and you, when they are in front of you), and the star's light falls on the room and wraps around your edge.
+A ring of glass planets circles you in your own, untouched room. Every orb is a small ball lens that shows the real room behind it upside down and magnified; the near side of the ring passes in front of you and casts soft shadows on you, the far side passes behind you. Open a palm and the orbs gather into a fast little orbit around your hand; a fist knocks them away; a clap sends a refraction ripple through the room. On top runs a 45-second game: catch gold orbs with open palms (x5 combo), knock smoky obsidian orbs away before they reach you, three shield pips.
 
 | Gesture | Effect |
 |---|---|
-| Open palm | pulls cyan shards close enough to catch |
-| Make a fist | pushes void shards away from your silhouette |
-| Bring both hands together | triggers a supernova and clears nearby hazards |
+| Open palm | gathers glass orbs around your hand; catches gold orbs |
+| Make a fist | knocks orbs away; pushes obsidian orbs off course |
+| Bring both hands together | a ripple through the room that scatters orbs and clears nearby obsidian |
 | Mouse mode: right-drag / hold `F` / click | attract / repel / supernova; click after a run to restart |
 
 ### Garden
@@ -171,7 +171,7 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 - **Gestures.** Open / fist / point / V / pinch are classified from finger extension and the thumb-to-index distance, with hysteresis on the pinch.
 - **Water** (`src/demos/water.ts`). Ping-pong half-float render targets hold the current and previous heights, updated as `next = (sum of 4 neighbours / 2 − previous) × damping`. Fingertips inject line segments, so fast strokes leave continuous wakes. The final pass shades the refracted video; only the specular highlights exceed 1.0 and reach the bloom pass.
 - **Fireflies** (`src/demos/fireflies.ts`). Boids plus Kuramoto phase coupling. A second render of the same points (bigger and softer, at ¼ resolution) becomes the light buffer, and the background shader computes `video × (ambient + light)`.
-- **Orbit** (`src/demos/orbit.ts`, `orbit-physics.ts`). A CPU gravity step moves 1,200 particles of an accretion disk (coloured by temperature, Doppler-beamed) around up to two hand wells. The star, palms and void shards are point lenses applied to the camera picture through `Stage.setBgHooks` (a UV warp plus a night grade), with an Einstein-ring brightening, slight dispersion and a refraction ripple for the supernova; a quarter-resolution light buffer lets the star light the room.
+- **Orbit** (`src/demos/orbit.ts`, `orbit-glass.ts`). Each orb is a critically damped spring toward a moving target (its place on the ring, or a small orbit around a palm), so it follows a hand within a couple of tenths of a second. Orbs are point sprites sorted far to near and split around the person cutout; each samples the camera picture as a ball lens (inverted, magnified, dispersion, Fresnel, speculars, caustic). Near orbs cast a multiplied shadow on the silhouette; the clap ripple is a UV warp added to the background through `Stage.setBgHooks`.
 - **Body awareness** (`src/core/body.ts`). The worker also runs MediaPipe's selfie segmenter on a 256×144 copy of every other frame and sends back a 320×180 mask. On the GPU it becomes a temporally smoothed mask plus a "motion" field (where the silhouette just changed). A CPU copy is used for geometry: the centroid, the body width at each height and an outline tracer. A *person cutout* redraws you from the video with the same shader as the background, so anything rendered before it appears behind you.
 - **Ink** (`src/demos/ink.ts`). Stable fluids on the GPU:
   - The velocity grid is 256 wide; the dye grid is 640 wide.
