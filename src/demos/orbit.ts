@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { Frame, Hand } from '../core/gestures';
 import { CLARITY_GLSL } from '../core/stage';
 import type { Demo, DemoCtx } from './types';
-import { ClapDetector, fadeWellStrength, gravityStrengthForGesture } from './orbit-physics';
-import { burstGlassOrbs, createGlassOrbs, orbDepth, stepGlassOrbs, type GlassWell } from './orbit-glass';
+import { ClapDetector } from './orbit-physics';
+import { burstGlassOrbs, createGlassOrbs, heldCount, orbDepth, orbEngaged, stepGlassOrbs, type OrbHand } from './orbit-glass';
 import { advanceOrbitGame, awardOrbitBonus, collectOrbitShard, createOrbitGameState, damageOrbitCore, type OrbitGameState } from './orbit-game';
 
 /*
@@ -56,11 +56,11 @@ const BG_POST = /* glsl */ `col = mix(col, col * vec3(1.3, 0.72, 0.74), uHurt * 
 // One glass sphere per point. aCenter = screen position (x right, y down), aR = radius in frame heights.
 const ORB_VERT = /* glsl */ `
 attribute vec2 aCenter;
-attribute float aR, aPx, aKind, aLayer, aSeed;
+attribute float aR, aPx, aKind, aLayer, aSeed, aHit;
 uniform float uLayer;
-varying vec2 vC; varying float vR, vKind, vSeed;
+varying vec2 vC; varying float vR, vKind, vSeed, vHit;
 void main(){
-  vC = aCenter; vR = aR; vKind = aKind; vSeed = aSeed;
+  vC = aCenter; vR = aR; vKind = aKind; vSeed = aSeed; vHit = aHit;
   if (abs(aLayer - uLayer) > 0.5 || aPx <= 0.0) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_PointSize = aPx;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -69,7 +69,7 @@ void main(){
 const ORB_FRAG = /* glsl */ `
 uniform sampler2D uVideo;
 uniform float uAspect, uTime;
-varying vec2 vC; varying float vR, vKind, vSeed;
+varying vec2 vC; varying float vR, vKind, vSeed, vHit;
 ${CLARITY_GLSL}
 vec3 vid(vec2 s){ return clarity(texture2D(uVideo, clamp(vec2(1.0 - s.x, 1.0 - s.y), 0.001, 0.999)).rgb); }
 void main(){
@@ -112,7 +112,9 @@ void main(){
   float tw = gold ? 0.75 + 0.35 * sin(uTime * 3.1 + vSeed * 40.0) : 1.0;
   float sp = pow(max(dot(n, H1), 0.0), 280.0) * 2.4 * tw + pow(max(dot(n, H1), 0.0), 26.0) * 0.1;
   float sp2 = pow(max(dot(n, H2), 0.0), 90.0) * 0.32;
-  col += vec3(1.0, 0.99, 0.96) * sp + vec3(0.8, 0.9, 1.0) * sp2;
+  col += vec3(1.0, 0.99, 0.96) * sp * (1.0 + 1.5 * vHit) + vec3(0.8, 0.9, 1.0) * sp2;
+  // Contact: the glass rings with light where your hand touched it
+  col += vec3(0.95, 0.98, 1.0) * vHit * (smoothstep(0.62, 0.97, d) * 0.9 + 0.12);
 
   // Caustic: the light focused through the ball, a crescent inside the far (bottom-right) side
   float side = pow(max(dot(p / max(d, 1e-4), vec2(0.7071)), 0.0), 2.0);
@@ -127,7 +129,7 @@ void main(){
 const SHADOW_FRAG = /* glsl */ `
 uniform sampler2D uBody;
 uniform vec2 uRes;
-varying vec2 vC; varying float vR, vKind, vSeed;
+varying vec2 vC; varying float vR, vKind, vSeed, vHit;
 void main(){
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d2 = dot(p, p);
@@ -139,20 +141,16 @@ void main(){
   gl_FragColor = vec4(vec3(1.0 + (spot - shade) * body), 1.0);
 }`;
 
-interface HandWell extends GlassWell { id: string | null; releaseElapsed: number; releaseStrength: number }
-
-interface Sprite { sx: number; sy: number; depth: number; r: number; kind: number; seed: number }
+interface Sprite { sx: number; sy: number; depth: number; r: number; kind: number; seed: number; hit: number }
 
 export function orbit(): Demo {
   let ctx!: DemoCtx;
   const orbs = createGlassOrbs(ORB_COUNT);
-  const wells: HandWell[] = [
-    { id: null, x: 0, y: 0, strength: 0, releaseElapsed: 0, releaseStrength: 0 },
-    { id: null, x: 0, y: 0, strength: 0, releaseElapsed: 0, releaseStrength: 0 },
-  ];
-  const physicsWells: (GlassWell | null)[] = [null, null];
-  const slotUsed = [false, false];
-  const pinchState = new Map<string, boolean>();
+  // Each tracked hand keeps a slot (by tracker id) so the orbs it holds stay with it
+  const slotIds: (string | null)[] = [null, null];
+  const orbHands: (OrbHand | null)[] = [null, null];
+  const handPts = [0, 1].map(() => Array.from({ length: 21 }, () => ({ x: 0, y: 0 })));
+  const handBuf: OrbHand[] = [0, 1].map((k) => ({ lm: handPts[k], open: 0 }));
   let clap = new ClapDetector();
 
   // Sprite buffers (rewritten in back-to-front order every frame)
@@ -164,10 +162,11 @@ export function orbit(): Demo {
   const aKind = new Float32Array(MAX_SPRITES);
   const aLayer = new Float32Array(MAX_SPRITES);
   const aSeed = new Float32Array(MAX_SPRITES);
+  const aHit = new Float32Array(MAX_SPRITES);
   const shadowGeo = new THREE.BufferGeometry();
   const sPos = new Float32Array(MAX_SPRITES * 3);
   const sPx = new Float32Array(MAX_SPRITES);
-  const sprites: Sprite[] = Array.from({ length: MAX_SPRITES }, () => ({ sx: 0, sy: 0, depth: 0, r: 0, kind: 0, seed: 0 }));
+  const sprites: Sprite[] = Array.from({ length: MAX_SPRITES }, () => ({ sx: 0, sy: 0, depth: 0, r: 0, kind: 0, seed: 0, hit: 0 }));
   const order: Sprite[] = [];
   const materials: THREE.Material[] = [];
 
@@ -280,12 +279,12 @@ export function orbit(): Demo {
         if (game.phase !== 'playing' || step <= 0) break;
         for (let h = 0; h < Math.min(hands.length, MAX_HANDS); h++) {
           const hand = hands[h];
-          if (hand.gesture !== 'open' && hand.gesture !== 'fist') continue;
+          const sign = hand.openness > 0.55 ? 1 : hand.openness < 0.3 ? -1 : 0;
+          if (!sign) continue;
           const dx = (hand.palm.x - shard.x) * ctx.stage.aspect;
           const dy = hand.palm.y - shard.y;
           const d2 = dx * dx + dy * dy;
           if (d2 > 0.72) continue;
-          const sign = hand.gesture === 'open' ? 1 : -1;
           const force = sign * 0.92 * Math.exp(-d2 / 0.19) / Math.sqrt(d2 + 0.012);
           shard.vx += (dx / ctx.stage.aspect) * force * step;
           shard.vy += dy * force * step;
@@ -311,7 +310,7 @@ export function orbit(): Demo {
         if (shard.kind === 'star') {
           for (let h = 0; h < Math.min(hands.length, MAX_HANDS); h++) {
             const hand = hands[h];
-            if (hand.gesture !== 'open') continue;
+            if (hand.openness <= 0.55) continue;
             if (Math.hypot((hand.palm.x - shard.x) * ctx.stage.aspect, hand.palm.y - shard.y) <= 0.075) {
               collectOrbitShard(game);
               syncBestScore();
@@ -350,13 +349,6 @@ export function orbit(): Demo {
     burstAt = -Infinity;
     burstSource = '';
     clap = new ClapDetector();
-    pinchState.clear();
-    for (const well of wells) {
-      well.id = null;
-      well.strength = 0;
-      well.releaseElapsed = 0;
-      well.releaseStrength = 0;
-    }
     orbs.owner.fill(-1);
   };
 
@@ -370,8 +362,10 @@ export function orbit(): Demo {
       const s = sprites[n++];
       s.sx = centerX + orbs.x[i] / aspect;
       s.sy = centerY - orbs.y[i];
-      // Held orbs circle just in front of / behind the hand; ring orbs span the depth of the ring
-      s.depth = orbs.owner[i] >= 0 ? 0.25 + orbDepth(orbs, i) * 0.45 : orbDepth(orbs, i) * 1.4;
+      // Orbs a hand is playing with stay in front of you (never hidden behind your own hand or arm);
+      // the rest span the depth of the ring
+      s.depth = orbEngaged(orbs, i) ? 0.35 + orbs.radius[i] * 4 : orbDepth(orbs, i) * 1.4;
+      s.hit = orbs.hit[i];
       s.r = orbs.radius[i];
       s.kind = 0;
       s.seed = i / orbs.n;
@@ -383,6 +377,7 @@ export function orbit(): Demo {
       s.r = shard.kind === 'star' ? 0.03 : 0.036;
       s.kind = shard.kind === 'star' ? 1 : 2;
       s.seed = ((shard.phase * 0.159) % 1 + 1) % 1;
+      s.hit = 0;
     }
     order.length = 0;
     for (let i = 0; i < n; i++) order.push(sprites[i]);
@@ -399,6 +394,7 @@ export function orbit(): Demo {
       aPx[i] = s.r * persp * 2 * hPx;
       aKind[i] = s.kind;
       aSeed[i] = s.seed;
+      aHit[i] = s.hit;
       const front = s.depth > 0;
       aLayer[i] = front ? 1 : 0;
       // Only orbs in front of you shadow you: offset down-right (light from the top-left), larger and soft
@@ -409,7 +405,7 @@ export function orbit(): Demo {
         sPx[i] = aPx[i] * 1.5;
       } else sPx[i] = 0;
     }
-    for (const name of ['position', 'aCenter', 'aR', 'aPx', 'aKind', 'aLayer', 'aSeed']) {
+    for (const name of ['position', 'aCenter', 'aR', 'aPx', 'aKind', 'aLayer', 'aSeed', 'aHit']) {
       (geo.getAttribute(name) as THREE.BufferAttribute).needsUpdate = true;
     }
     for (const name of ['position', 'aPx', 'aKind']) {
@@ -463,7 +459,7 @@ export function orbit(): Demo {
         g.fillStyle = '#fff'; g.font = '200 64px system-ui, sans-serif';
         g.fillText(String(Math.max(1, Math.ceil(game.countdown))), w / 2, cy);
         g.fillStyle = 'rgba(255, 255, 255, 0.92)'; g.font = '13px system-ui, sans-serif';
-        g.fillText('Open palms catch gold · fists knock obsidian away · clap to ripple the room', w / 2, cy + 52);
+        g.fillText('Open palm catches gold · swat obsidian away · clap to ripple the room', w / 2, cy + 52);
       } else {
         g.fillStyle = '#fff'; g.font = '200 48px system-ui, sans-serif';
         g.fillText(String(game.score), w / 2, cy - 6);
@@ -482,7 +478,15 @@ export function orbit(): Demo {
     get debug() {
       return {
         lastBurstAt: burstAt, burstSource,
-        held: [...orbs.owner].filter((k) => k >= 0).length,
+        held: heldCount(orbs, 0) + heldCount(orbs, 1),
+        hits: [...orbs.hit].filter((h) => h > 0.05).length,
+        flying: [...orbs.flight].filter((t) => t > 0).length,
+        // mean screen position of the orbs held by hand slot 0 (for latency tests)
+        pile: (() => {
+          let n = 0, x = 0, y = 0;
+          for (let i = 0; i < orbs.n; i++) if (orbs.owner[i] === 0) { n++; x += orbs.x[i]; y += orbs.y[i]; }
+          return n ? { x: centerX + x / n / (ctx?.stage.aspect ?? 1), y: centerY - y / n } : null;
+        })(),
         center: { x: centerX, y: centerY },
         game: {
           phase: game.phase, countdown: game.countdown, timeLeft: game.timeLeft, elapsed: game.elapsed,
@@ -502,7 +506,7 @@ export function orbit(): Demo {
       c.stage.bloom.strength = 0.45;
       c.stage.bloom.radius = 0.35;
       c.stage.bloom.threshold = 1.05;
-      c.setHint('Glass planets orbit you · open palm gathers them · fist knocks them away · clap to ripple the room');
+      c.setHint('Bat the glass with your hand · open palm gathers a handful · close or flick to throw · clap to ripple the room');
       bgU.uAspect.value = c.stage.aspect;
       c.stage.setBgHooks({ head: BG_HEAD, warp: BG_WARP, post: BG_POST }, bgU);
       orbU.uVideo.value = c.stage.videoTex;
@@ -515,6 +519,7 @@ export function orbit(): Demo {
       geo.setAttribute('aKind', dyn(aKind, 1));
       geo.setAttribute('aLayer', dyn(aLayer, 1));
       geo.setAttribute('aSeed', dyn(aSeed, 1));
+      geo.setAttribute('aHit', dyn(aHit, 1));
       // The shadow pass reuses the orb vertex shader; it only needs position, size and kind
       shadowGeo.setAttribute('position', dyn(sPos, 3));
       shadowGeo.setAttribute('aPx', dyn(sPx, 1));
@@ -523,6 +528,7 @@ export function orbit(): Demo {
       shadowGeo.setAttribute('aR', new THREE.BufferAttribute(new Float32Array(MAX_SPRITES), 1));
       shadowGeo.setAttribute('aLayer', new THREE.BufferAttribute(new Float32Array(MAX_SPRITES).fill(1), 1));
       shadowGeo.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(MAX_SPRITES), 1));
+      shadowGeo.setAttribute('aHit', new THREE.BufferAttribute(new Float32Array(MAX_SPRITES), 1));
 
       const makeOrbs = (layer: number, renderOrder: number) => {
         const m = new THREE.ShaderMaterial({
@@ -588,46 +594,30 @@ export function orbit(): Demo {
       centerX += (tx - centerX) * ca;
       centerY += (ty - centerY) * ca;
 
-      // Hands: the palm position goes straight in (tracking is already smoothed and synced to the picture)
-      slotUsed[0] = false;
-      slotUsed[1] = false;
+      // Hands go in as full skeletons (synced to the picture): the physics treats them as solid
       const handCount = Math.min(f.hands.length, MAX_HANDS);
-      const strengthAlpha = 1 - Math.exp(-dt * 20);
+      orbHands[0] = null; orbHands[1] = null;
       for (let h = 0; h < handCount; h++) {
         const hand = f.hands[h];
-        let slot = wells.findIndex((well) => well.id === hand.id);
-        if (slot < 0) slot = slotUsed[0] ? 1 : 0;
-        const well = wells[slot];
-        if (well.id !== hand.id) {
-          well.id = hand.id;
-          well.strength = 0;
+        let slot = slotIds.indexOf(hand.id);
+        if (slot < 0) {
+          // a new hand takes a slot whose hand is not in this frame (an empty one first)
+          const free = (k: number) => !f.hands.some((o) => o.id === slotIds[k]);
+          slot = slotIds[0] === null ? 0 : slotIds[1] === null ? 1 : free(0) ? 0 : 1;
+          slotIds[slot] = hand.id;
         }
-        slotUsed[slot] = true;
-        well.releaseElapsed = 0;
-        well.releaseStrength = 0;
-        well.x = (hand.palm.x - centerX) * aspect;
-        well.y = centerY - hand.palm.y;
-        well.strength += (gravityStrengthForGesture(hand.gesture) - well.strength) * strengthAlpha;
-      }
-      for (let slot = 0; slot < MAX_HANDS; slot++) {
-        const well = wells[slot];
-        if (!slotUsed[slot]) {
-          if (well.releaseElapsed === 0) well.releaseStrength = well.strength;
-          well.releaseElapsed += dt;
-          well.strength = fadeWellStrength(well.releaseStrength, well.releaseElapsed);
-          if (well.releaseElapsed >= 0.35) {
-            well.id = null;
-            well.releaseElapsed = 0;
-            well.releaseStrength = 0;
-          }
+        const pts = handPts[slot];
+        for (let k = 0; k < 21; k++) {
+          pts[k].x = (hand.lm[k].x - centerX) * aspect;
+          pts[k].y = centerY - hand.lm[k].y;
         }
-        physicsWells[slot] = Math.abs(well.strength) > 0.015 ? well : null;
+        handBuf[slot].open = hand.openness;
+        orbHands[slot] = handBuf[slot];
       }
 
-      let didBurst = false;
       if (pendingClick) {
         if (game.phase === 'over') restartGame();
-        else if (game.phase === 'playing' && triggerBurst(pendingClick.x, pendingClick.y, f.t, 'click')) didBurst = true;
+        else if (game.phase === 'playing') triggerBurst(pendingClick.x, pendingClick.y, f.t, 'click');
         pendingClick = null;
       }
       if (game.phase === 'playing' && handCount === 2) {
@@ -635,22 +625,12 @@ export function orbit(): Demo {
         const distance = Math.hypot((a.x - b.x) * aspect, a.y - b.y);
         if (clap.update(distance, f.t)) {
           emitSupernova((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, f.t, 'clap');
-          didBurst = true;
         }
       } else {
         clap.update(Number.NaN, f.t);
       }
-      for (let h = 0; h < handCount; h++) {
-        const hand = f.hands[h];
-        const wasPinching = pinchState.get(hand.id) ?? false;
-        if (game.phase === 'playing' && hand.pinching && !wasPinching && !didBurst) {
-          if (triggerBurst(hand.pinchPt.x, hand.pinchPt.y, f.t, 'pinch')) didBurst = true;
-        }
-        pinchState.set(hand.id, hand.pinching);
-      }
-      for (const id of pinchState.keys()) if (!f.hands.some((hand) => hand.id === id)) pinchState.delete(id);
-
-      stepGlassOrbs(orbs, physicsWells, dt);
+      // (No pinch-to-burst: a pinch happens by accident while closing the hand)
+      stepGlassOrbs(orbs, orbHands, dt);
       updateShardWorld(gameDt, f.hands);
       writeSprites();
 

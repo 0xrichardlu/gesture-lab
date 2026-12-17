@@ -259,6 +259,9 @@ export class Stage {
     this.el.style.width = w + 'px';
     this.el.style.height = h + 'px';
     this.renderer.setSize(w, h, false);
+    // The composer keeps its own pixel ratio (taken once at construction): keep it in step, or adaptive
+    // quality only shrinks the final blit and every pass still renders at the old resolution
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
     this.renderer.getDrawingBufferSize(this.bgMat.uniforms.uRes.value);
     this.renderer.getDrawingBufferSize(this.finish.uniforms.uRes.value);
