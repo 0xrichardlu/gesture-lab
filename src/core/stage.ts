@@ -28,18 +28,31 @@ const bgVert = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position 
 // plus an optional light buffer (used by the fireflies to light up the scene).
 // The same shader draws the person cutout (uCut = 1): alpha = body mask, with an optional rim light,
 // so the person can be layered in front of effects that should appear behind them.
-const bgFrag = /* glsl */ `
+export interface BgHooks {
+  /** Extra uniforms and helper functions, placed before main() */
+  head?: string;
+  /** Runs first in main(); may rewrite `uv` (the video/mask lookup) — e.g. a lens. `vUv` stays the plane coordinate. */
+  warp?: string;
+  /** Runs last in main(); may rewrite `col` (linear) and `a` — e.g. a colour grade. */
+  post?: string;
+}
+
+const makeBgFrag = (h: BgHooks = {}) => /* glsl */ `
 uniform sampler2D uVideo, uLight, uBody;
 uniform vec2 uTexel, uRes;
+uniform vec3 uLightTint;
 uniform float uDim, uSharp, uGain, uCut, uRim;
 varying vec2 vUv;
 ${CLARITY_GLSL}
+${h.head ?? ''}
 void main(){
-  vec3 c = texture2D(uVideo, vUv).rgb;
-  vec3 b = (texture2D(uVideo, vUv + vec2(uTexel.x, 0.0)).rgb + texture2D(uVideo, vUv - vec2(uTexel.x, 0.0)).rgb
-          + texture2D(uVideo, vUv + vec2(0.0, uTexel.y)).rgb + texture2D(uVideo, vUv - vec2(0.0, uTexel.y)).rgb) * 0.25;
+  vec2 uv = vUv;
+  ${h.warp ?? ''}
+  vec3 c = texture2D(uVideo, uv).rgb;
+  vec3 b = (texture2D(uVideo, uv + vec2(uTexel.x, 0.0)).rgb + texture2D(uVideo, uv - vec2(uTexel.x, 0.0)).rgb
+          + texture2D(uVideo, uv + vec2(0.0, uTexel.y)).rgb + texture2D(uVideo, uv - vec2(0.0, uTexel.y)).rgb) * 0.25;
   c = clarity(max(c + (c - b) * uSharp, 0.0));
-  vec3 l = texture2D(uLight, gl_FragCoord.xy / uRes).rgb * uGain * vec3(1.0, 0.9, 0.62);
+  vec3 l = texture2D(uLight, gl_FragCoord.xy / uRes).rgb * uGain * uLightTint;
   l = l / (1.0 + l);  // a small light source saturates softly
   vec3 col = c * (uDim + l);
   float a = 1.0;
@@ -49,8 +62,8 @@ void main(){
     for (int i = 0; i < 8; i++) {
       float an = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 8.0);
       vec2 d = vec2(cos(an), sin(an));
-      m += texture2D(uBody, vUv + d * r * vec2(0.0035, 0.0062)).r;
-      ring += texture2D(uBody, vUv + d * vec2(0.012, 0.021)).r;
+      m += texture2D(uBody, uv + d * r * vec2(0.0035, 0.0062)).r;
+      ring += texture2D(uBody, uv + d * vec2(0.012, 0.021)).r;
     }
     m /= 8.0; ring /= 8.0;
     a = smoothstep(0.3, 0.75, m);
@@ -58,8 +71,10 @@ void main(){
     float rim = clamp((m - ring) * 2.2, 0.0, 1.0) * a;
     col += l * rim * uRim;
   }
+  ${h.post ?? ''}
   gl_FragColor = vec4(col, a);
 }`;
+const bgFrag = makeBgFrag();
 
 /**
  * Final pass: soft highlight roll-off (linear), sRGB encode, a subtle vignette and fine film grain.
@@ -171,6 +186,7 @@ export class Stage {
       uniforms: {
         uVideo: { value: this.videoTex }, uLight: { value: this.black }, uGain: { value: 0 },
         uBody: this.body.uniform, uCut: { value: 0 }, uRim: { value: 0 },
+        uLightTint: { value: new THREE.Vector3(1, 0.9, 0.62) }, // warm by default (candle/firefly light)
         uTexel: { value: new THREE.Vector2(1 / (this.video.videoWidth || 1280), 1 / (this.video.videoHeight || 720)) },
         uRes: { value: this.renderer.getDrawingBufferSize(new THREE.Vector2()) },
         uDim: { value: Math.pow(bgDim, 2.2) }, // perceived brightness -> linear
@@ -198,7 +214,7 @@ export class Stage {
    */
   makeCutout(renderOrder: number) {
     const mat = new THREE.ShaderMaterial({
-      vertexShader: bgVert, fragmentShader: bgFrag, side: THREE.DoubleSide, toneMapped: false,
+      vertexShader: bgVert, fragmentShader: this.bgMat.fragmentShader, side: THREE.DoubleSide, toneMapped: false,
       transparent: true, depthTest: false, depthWrite: false,
       uniforms: { ...this.bgMat.uniforms, uCut: { value: 1 } },
     });
@@ -209,6 +225,17 @@ export class Stage {
     m.frustumCulled = false;
     this.scene.add(m);
     return m;
+  }
+
+  /**
+   * Extends the video background shader (and every cutout made afterwards) with demo code: a UV warp
+   * such as a lens, and a colour grade. Call right after newScene(), before makeCutout().
+   * The extra uniforms are shared, so updating them moves background and cutout together.
+   */
+  setBgHooks(hooks: BgHooks, uniforms: Record<string, THREE.IUniform> = {}) {
+    Object.assign(this.bgMat.uniforms, uniforms);
+    this.bgMat.fragmentShader = makeBgFrag(hooks);
+    this.bgMat.needsUpdate = true;
   }
 
   /** Lets a demo render its own scene/camera instead (e.g. a fullscreen shader). */

@@ -60,7 +60,7 @@ A 2D wave equation is solved on the GPU, and the normals of the height field ref
 | Clap | a wave of synchronized flashes spreads out from your hands |
 
 ### Orbit
-Protect your silhouette as the core in a 45-second starfield run. Catch cyan shards with open palms to build a x5 combo; magenta void shards home in on your outline, so push them away with a fist or clear nearby hazards with a clap-powered supernova. You have three shield pips. Shards travel in real perspective, passing behind your body or sweeping in front of it according to their depth.
+Protect your silhouette as the core in a 45-second starfield run. Catch cyan shards with open palms to build a x5 combo; magenta void shards home in on your outline, so push them away with a fist or clear nearby hazards with a clap-powered supernova. You have three shield pips. Shards travel in real perspective, passing behind your body or sweeping in front of it according to their depth. The star, your palms and the void shards are gravitational lenses: they bend your real room (and you, when they are in front of you), and the star's light falls on the room and wraps around your edge.
 
 | Gesture | Effect |
 |---|---|
@@ -171,7 +171,7 @@ Keep the browser window in the foreground: background tabs are throttled to a fe
 - **Gestures.** Open / fist / point / V / pinch are classified from finger extension and the thumb-to-index distance, with hysteresis on the pinch.
 - **Water** (`src/demos/water.ts`). Ping-pong half-float render targets hold the current and previous heights, updated as `next = (sum of 4 neighbours / 2 − previous) × damping`. Fingertips inject line segments, so fast strokes leave continuous wakes. The final pass shades the refracted video; only the specular highlights exceed 1.0 and reach the bloom pass.
 - **Fireflies** (`src/demos/fireflies.ts`). Boids plus Kuramoto phase coupling. A second render of the same points (bigger and softer, at ¼ resolution) becomes the light buffer, and the background shader computes `video × (ambient + light)`.
-- **Orbit** (`src/demos/orbit.ts`, `orbit-physics.ts`). A CPU gravity step moves 512 stardust particles around up to two hand wells; a point shader stretches them into glowing trails, and a clap sends them outward in a supernova burst.
+- **Orbit** (`src/demos/orbit.ts`, `orbit-physics.ts`). A CPU gravity step moves 1,200 particles of an accretion disk (coloured by temperature, Doppler-beamed) around up to two hand wells. The star, palms and void shards are point lenses applied to the camera picture through `Stage.setBgHooks` (a UV warp plus a night grade), with an Einstein-ring brightening, slight dispersion and a refraction ripple for the supernova; a quarter-resolution light buffer lets the star light the room.
 - **Body awareness** (`src/core/body.ts`). The worker also runs MediaPipe's selfie segmenter on a 256×144 copy of every other frame and sends back a 320×180 mask. On the GPU it becomes a temporally smoothed mask plus a "motion" field (where the silhouette just changed). A CPU copy is used for geometry: the centroid, the body width at each height and an outline tracer. A *person cutout* redraws you from the video with the same shader as the background, so anything rendered before it appears behind you.
 - **Ink** (`src/demos/ink.ts`). Stable fluids on the GPU:
   - The velocity grid is 256 wide; the dye grid is 640 wide.
